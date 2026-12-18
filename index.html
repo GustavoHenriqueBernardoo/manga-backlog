@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Manga Backlog</title>
+  <link rel="stylesheet" href="estilo.css">
+  <script src="vendor/fflate.js" defer></script>
+  <script src="importar-v2.js" defer></script>
+  <script src="capas.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="pagina">
+    <header class="topo">
+      <span class="marca" aria-hidden="true">MB</span>
+      <h1>Manga Backlog</h1>
+      <button id="adicionar-manga" type="button" hidden>Adicionar mangá</button>
+      <button id="abrir-backup" type="button" hidden>Backup e restauração</button>
+    </header>
+
+    <details class="painel importacao" id="painel-importacao" open>
+      <summary>Importar planilha Excel</summary>
+      <p>Selecione uma planilha para conferir a coleção da aba <strong>V2</strong>.</p>
+      <label class="botao-arquivo">
+        Selecionar planilha
+        <input id="arquivo" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+      </label>
+      <p class="privacidade">A planilha não é enviada nem alterada. A coleção só é gravada neste navegador quando você escolhe salvar.</p>
+      <p id="aviso-endereco" class="privacidade" hidden>Este endereço permite apenas pré-visualizar a planilha. Para salvar, use a versão publicada no GitHub Pages ou abra o app local pelo atalho Abrir Manga Backlog.</p>
+    </details>
+
+    <p id="mensagem" role="status"></p>
+    <p id="erro" role="alert" hidden></p>
+
+    <section id="previa" aria-labelledby="titulo-previa" hidden>
+      <section id="continuar-lendo" aria-labelledby="titulo-continuar" hidden>
+        <h2 id="titulo-continuar">Continuar lendo</h2>
+        <ul id="leituras-atuais"></ul>
+      </section>
+      <div class="area-catalogo">
+      <div class="colecao">
+        <header class="cabecalho-catalogo">
+        <h2 id="titulo-previa">Títulos na aba V2</h2>
+          <button id="revisar-capas" type="button" hidden>Revisar capas pendentes</button>
+          <button id="preencher-capas" type="button" hidden>Preencher capas verificadas</button>
+          <div class="modos-catalogo" role="group" aria-label="Visualização do catálogo">
+            <button id="modo-lista" type="button" aria-pressed="true">Lista</button>
+            <button id="modo-capas" type="button" aria-pressed="false">Capas</button>
+          </div>
+        </header>
+        <div id="acoes-previa" class="controles-catalogo" hidden>
+          <p id="aviso-substituicao" hidden>A coleção salva, suas situações de leitura e seu progresso serão substituídos por esta prévia. A planilha original não será alterada.</p>
+          <button id="salvar-colecao" type="button">Salvar coleção</button>
+          <button id="voltar-colecao" type="button" hidden>Voltar à coleção salva</button>
+        </div>
+        <div class="controles-catalogo">
+          <label for="busca-titulo">Buscar por título
+            <input id="busca-titulo" type="search">
+          </label>
+          <label for="filtro-leitura">Situação de leitura
+            <select id="filtro-leitura">
+              <option value="">Todas</option>
+            </select>
+          </label>
+          <label for="filtro-publicacao">Publicação
+            <select id="filtro-publicacao">
+              <option value="">Todas</option>
+              <option value="complete">Concluída</option>
+              <option value="ongoing">Em andamento</option>
+              <option value="hiatus">Em hiato</option>
+              <option value="sem-informacao">Sem informação</option>
+            </select>
+          </label>
+          <label for="filtro-tempo">Tempo máximo estimado (h)
+            <input id="filtro-tempo" type="number" min="0" step="any">
+          </label>
+          <button id="limpar-filtros" type="button">Limpar filtros</button>
+          <p id="resultado-catalogo" role="status"></p>
+        </div>
+        <p id="mensagem-leitura" role="status"></p>
+        <p id="progresso-capas" role="status" hidden></p>
+        <ul id="titulos" class="titulos-catalogo" aria-label="Títulos do catálogo"></ul>
+        <details class="resumo-colecao"><summary>Resumo da coleção</summary><dl class="resumo" id="resumo"></dl></details>
+      </div>
+      <aside id="detalhes-desktop" class="painel detalhes-desktop" aria-labelledby="titulo-detalhes" hidden>
+        <section id="detalhes-obra" class="detalhes-obra"></section>
+      </aside>
+      </div>
+    </section>
+  </main>
+  <dialog id="detalhes-celular" aria-labelledby="titulo-detalhes"></dialog>
+  <dialog id="dialog-capa" aria-labelledby="titulo-dialog-capa">
+    <form id="form-capa" class="form-colecao">
+      <h2 id="titulo-dialog-capa">Escolher capa</h2>
+      <label id="capas-pendentes" hidden>Mangá sem capa <select name="pendente"></select></label>
+      <label>Buscar edição pelo título <input name="termo" type="search" maxlength="160" required></label>
+      <button type="submit">Buscar capas</button>
+      <p id="estado-capa" role="status"></p>
+      <ul id="resultados-capa" class="resultados-obras"></ul>
+      <a id="fonte-capa" target="_blank" rel="noopener noreferrer" hidden>Conferir edição no Open Library</a>
+      <div class="acoes-dialogo">
+        <button id="fechar-capa" type="button">Cancelar</button>
+        <button id="retirar-capa" type="button" hidden>Retirar capa escolhida</button>
+        <button id="confirmar-capa" type="button" disabled>Confirmar capa</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="dialog-backup" aria-labelledby="titulo-backup">
+    <form id="form-backup" class="form-colecao">
+      <h2 id="titulo-backup">Backup e restauração</h2>
+      <button id="exportar-backup" type="button">Baixar backup (.json)</button>
+      <label>Selecionar backup para restaurar
+        <input id="arquivo-backup" type="file" accept=".json,application/json">
+      </label>
+      <p id="estado-backup" role="status"></p>
+      <p id="erro-backup" role="alert"></p>
+      <div class="acoes-dialogo">
+        <button id="fechar-backup" type="button" autofocus>Fechar</button>
+        <button id="confirmar-backup" type="submit" disabled>Restaurar backup</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="dialog-adicionar" aria-labelledby="titulo-adicionar">
+    <form id="form-adicionar" class="form-colecao" novalidate>
+      <h2 id="titulo-adicionar">Adicionar mangá</h2>
+      <label>Título <input name="titulo" required autofocus></label>
+      <p class="ajuda-cadastro">Se houver internet, apenas o título é consultado no Kitsu. Você também pode preencher tudo manualmente.</p>
+      <p id="estado-busca-manga" role="status"></p>
+      <button id="tentar-busca-manga" type="button" hidden>Tentar busca novamente</button>
+      <ul id="resultados-busca-manga" class="resultados-obras" aria-label="Obras encontradas" hidden></ul>
+      <button id="preencher-manualmente" type="button">Preencher manualmente</button>
+      <button id="buscar-capa-cadastro" type="button">Buscar capa do volume 1</button>
+      <div id="revisao-capa-cadastro" aria-live="polite" hidden></div>
+      <p id="fonte-manga" class="ajuda-cadastro" hidden></p>
+      <div id="divergencias-manga" class="ajuda-cadastro" hidden></div>
+      <label>Gênero (opcional) <input name="generos"></label>
+      <label>Minha leitura <select name="situacao"></select></label>
+      <label>Publicação (opcional)
+        <select name="publicacao">
+          <option value="">Sem informação</option>
+          <option value="Complete">Concluída</option>
+          <option value="Ongoing">Em andamento</option>
+          <option value="Hiatus">Em hiato</option>
+        </select>
+      </label>
+      <label>Volumes (opcional) <input name="volumes"></label>
+      <label>Capítulos (opcional) <input name="capitulos"></label>
+      <label>Minutos por capítulo <input name="minutos" type="number" min="0.1" max="60" step="any" value="5"></label>
+      <label>Tempo estimado em horas (opcional) <input name="tempo" type="number" min="0" step="any"></label>
+      <p id="base-tempo-manga" class="ajuda-cadastro" role="status"></p>
+      <p id="aviso-dados-manga" class="ajuda-cadastro" role="status"></p>
+      <p id="erro-adicionar" role="alert"></p>
+      <div class="acoes-dialogo">
+        <button id="cancelar-adicao" type="button">Cancelar</button>
+        <button type="submit">Salvar mangá</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="dialog-remover" aria-labelledby="titulo-remover" aria-describedby="aviso-remover">
+    <form id="form-remover" class="form-colecao">
+      <h2 id="titulo-remover">Remover mangá</h2>
+      <p id="aviso-remover"></p>
+      <p id="erro-remover" role="alert"></p>
+      <div class="acoes-dialogo">
+        <button id="cancelar-remocao" type="button" autofocus>Cancelar</button>
+        <button type="submit">Confirmar remoção</button>
+      </div>
+    </form>
+  </dialog>
+  <template id="editor-inicio">
+    <form class="editor-inicio">
+      <label>Data de início <input name="inicio" type="date"></label>
+      <button type="submit">Salvar início</button>
+      <p data-inicio-mensagem role="status"></p>
+    </form>
+  </template>
+  <template id="editor-progresso">
+    <form class="editor-progresso" novalidate>
+      <p data-progresso-atual></p>
+      <label>Unidade
+        <select name="unidade">
+          <option value="capitulo">Capítulo</option>
+          <option value="volume">Volume</option>
+        </select>
+      </label>
+      <label>Último lido
+        <input name="valor" type="text" inputmode="decimal" maxlength="16" required>
+      </label>
+      <button type="submit" value="progresso">Salvar progresso</button>
+      <label>Total para cálculo (opcional)
+        <input name="total" type="number" min="1" step="1" inputmode="numeric">
+      </label>
+      <label data-escopo-tempo hidden>
+        <input name="mesmoEscopo" type="checkbox"> O tempo estimado cobre esse mesmo total
+      </label>
+      <button type="submit" value="total">Salvar total</button>
+      <p data-progresso-mensagem role="status"></p>
+    </form>
+  </template>
+</body>
+</html>

@@ -1,0 +1,1737 @@
+"use strict";
+
+const arquivo = document.querySelector("#arquivo");
+const mensagem = document.querySelector("#mensagem");
+const erro = document.querySelector("#erro");
+const previa = document.querySelector("#previa");
+const resumo = document.querySelector("#resumo");
+const titulos = document.querySelector("#titulos");
+const buscaTitulo = document.querySelector("#busca-titulo");
+const filtroLeitura = document.querySelector("#filtro-leitura");
+const filtroPublicacao = document.querySelector("#filtro-publicacao");
+const filtroTempo = document.querySelector("#filtro-tempo");
+const botaoLimparFiltros = document.querySelector("#limpar-filtros");
+const resultadoCatalogo = document.querySelector("#resultado-catalogo");
+const mensagemLeitura = document.querySelector("#mensagem-leitura");
+const tituloCatalogo = document.querySelector("#titulo-previa");
+const painelImportacao = document.querySelector("#painel-importacao");
+const continuarLendo = document.querySelector("#continuar-lendo");
+const leiturasAtuais = document.querySelector("#leituras-atuais");
+const detalhesDesktop = document.querySelector("#detalhes-desktop");
+const detalhesCelular = document.querySelector("#detalhes-celular");
+const detalhesObra = document.querySelector("#detalhes-obra");
+const telaCompacta = matchMedia("(max-width: 55rem)");
+const modoLista = document.querySelector("#modo-lista");
+const modoCapas = document.querySelector("#modo-capas");
+const avisoEndereco = document.querySelector("#aviso-endereco");
+const acoesPrevia = document.querySelector("#acoes-previa");
+const avisoSubstituicao = document.querySelector("#aviso-substituicao");
+const salvar = document.querySelector("#salvar-colecao");
+const voltar = document.querySelector("#voltar-colecao");
+const editorInicio = document.querySelector("#editor-inicio");
+const editorProgresso = document.querySelector("#editor-progresso");
+const botaoAdicionarManga = document.querySelector("#adicionar-manga");
+const dialogoAdicionar = document.querySelector("#dialog-adicionar");
+const formularioAdicionar = document.querySelector("#form-adicionar");
+const erroAdicionar = document.querySelector("#erro-adicionar");
+const dialogoRemover = document.querySelector("#dialog-remover");
+const formularioRemover = document.querySelector("#form-remover");
+const avisoRemover = document.querySelector("#aviso-remover");
+const erroRemover = document.querySelector("#erro-remover");
+const situacoesLeitura = ["Já li", "Prioridade", "Próximos", "Sem classificação", "Lendo"];
+const publicacoes = {
+  complete: { rotulo: "Concluída", valor: "Complete", aliases: ["complete", "finished", "concluida"] },
+  ongoing: { rotulo: "Em andamento", valor: "Ongoing", aliases: ["ongoing", "publishing", "em andamento"] },
+  hiatus: { rotulo: "Em hiato", valor: "Hiatus", aliases: ["hiatus", "on hiatus", "em hiato"] },
+};
+const formatoBackup = "manga-backlog:backup";
+const unidadesProgresso = ["capitulo", "volume"];
+const enderecoLocal = "http://127.0.0.1:43295";
+const pastaPublicada = "/manga-backlog/";
+const estaNoGitHubPages = location.protocol === "https:" && location.hostname.endsWith(".github.io")
+  && [pastaPublicada, `${pastaPublicada}index.html`].includes(location.pathname);
+const podeSalvar = location.origin === enderecoLocal || estaNoGitHubPages;
+const chaveColecao = estaNoGitHubPages ? `manga-backlog:colecao:${pastaPublicada}` : "manga-backlog:colecao";
+let importacaoAtual = 0;
+let colecaoSalva = null;
+let colecaoEmPrevia = null;
+let substituicaoConfirmavel;
+let importando = false;
+let idParaRemover = null;
+let avisoDeCadastro = false;
+let catalogo = [];
+let catalogoEditavel = false;
+let obraAberta = null;
+let origemDetalhes = null;
+const capasIndisponiveis = new Map();
+const cadastroAssistido = configurarCadastroAssistido();
+configurarBackup();
+const seletorDeCapa = configurarSeletorDeCapa();
+
+modoLista.addEventListener("click", () => alterarVisualizacao(false));
+modoCapas.addEventListener("click", () => alterarVisualizacao(true));
+telaCompacta.addEventListener("change", posicionarDetalhes);
+detalhesCelular.addEventListener("cancel", (evento) => {
+  evento.preventDefault();
+  fecharDetalhes();
+});
+
+for (const situacao of situacoesLeitura) {
+  filtroLeitura.add(new Option(situacao, situacao));
+  const padrao = situacao === "Sem classificação";
+  formularioAdicionar.elements.situacao.add(new Option(situacao, situacao, padrao, padrao));
+}
+buscaTitulo.addEventListener("input", atualizarCatalogo);
+filtroLeitura.addEventListener("change", atualizarCatalogo);
+filtroPublicacao.addEventListener("change", atualizarCatalogo);
+filtroTempo.addEventListener("input", atualizarCatalogo);
+botaoLimparFiltros.addEventListener("click", limparFiltros);
+salvar.addEventListener("click", salvarPrevia);
+botaoAdicionarManga.addEventListener("click", () => {
+  if (!podeGerenciarColecao()) return;
+  formularioAdicionar.reset();
+  cadastroAssistido.reiniciar();
+  erroAdicionar.textContent = "";
+  dialogoAdicionar.showModal();
+});
+formularioAdicionar.addEventListener("submit", adicionarManga);
+formularioRemover.addEventListener("submit", removerManga);
+document.querySelector("#cancelar-adicao").addEventListener("click", () => dialogoAdicionar.close());
+document.querySelector("#cancelar-remocao").addEventListener("click", () => dialogoRemover.close());
+voltar.addEventListener("click", () => {
+  limparPrevia();
+  erro.hidden = true;
+  mostrarColecaoSalva();
+});
+avisoEndereco.hidden = podeSalvar;
+if (podeSalvar) carregarColecaoSalva();
+atualizarBotaoAdicionar();
+
+arquivo.addEventListener("change", async () => {
+  const selecionado = arquivo.files[0];
+  arquivo.value = "";
+  if (!selecionado) return;
+
+  const importacao = ++importacaoAtual;
+  importando = true;
+  limparPrevia();
+  if (colecaoSalva) mostrarColecaoSalva();
+  else previa.hidden = true;
+  erro.hidden = true;
+  mensagem.textContent = "Lendo a aba V2…";
+
+  try {
+    if (!selecionado.name.toLowerCase().endsWith(".xlsx")) {
+      throw new Error("Selecione um arquivo do Excel com extensão .xlsx.");
+    }
+    if (selecionado.size > 10 * 1024 * 1024) {
+      throw new Error("Selecione uma planilha com até 10 MB.");
+    }
+    const bytes = new Uint8Array(await selecionado.arrayBuffer());
+    if (importacao !== importacaoAtual) return;
+    const mangas = importarV2(bytes);
+    colecaoEmPrevia = { versao: 1, arquivo: selecionado.name, mangas };
+    mostrarCatalogo(mangas, "Prévia: títulos na aba V2");
+    salvar.hidden = !mangas.length || !podeSalvar;
+    voltar.hidden = !colecaoSalva;
+    acoesPrevia.hidden = salvar.hidden && voltar.hidden;
+    mensagem.textContent = mangas.length
+      ? `Prévia não salva: ${selecionado.name} · aba V2`
+      : "A aba V2 não contém títulos abaixo do cabeçalho.";
+  } catch (falha) {
+    if (importacao !== importacaoAtual) return;
+    if (colecaoSalva) mostrarColecaoSalva();
+    else mensagem.textContent = "";
+    erro.textContent = falha instanceof Error
+      ? `Não foi possível gerar a prévia. ${mensagemDaFalha(falha)}`
+      : "Não foi possível ler a planilha. Confira se é um arquivo .xlsx válido.";
+    erro.hidden = false;
+  } finally {
+    if (importacao === importacaoAtual) {
+      importando = false;
+      atualizarBotaoAdicionar();
+      seletorDeCapa.atualizarPendencias();
+    }
+  }
+});
+
+function carregarColecaoSalva() {
+  try {
+    colecaoSalva = lerColecaoSalva();
+    if (!colecaoSalva) return;
+    if (colecaoSalva.versao === 1) {
+      try {
+        colecaoSalva = gravarColecao(adicionarIdentificadores(colecaoSalva));
+      } catch {
+        erro.textContent = "A coleção foi aberta, mas não foi possível prepará-la para salvar progresso neste navegador.";
+        erro.hidden = false;
+      }
+    }
+    mostrarColecaoSalva();
+  } catch (falha) {
+    erro.textContent = `Não foi possível abrir a coleção salva. ${mensagemDeValidacaoDaColecao(falha)} Os dados salvos não foram alterados.`;
+    erro.hidden = false;
+  }
+}
+
+function lerColecaoSalva() {
+  const dados = localStorage.getItem(chaveColecao);
+  if (dados === null) return null;
+  return validarColecao(JSON.parse(dados));
+}
+
+function validarColecao(colecao) {
+  if (![1, 2].includes(colecao?.versao) || typeof colecao.arquivo !== "string"
+    || !Array.isArray(colecao.mangas)) {
+    throw new Error("Formato de coleção inválido.");
+  }
+  const ids = new Set();
+  const camposTexto = ["generos", "publicacao", "volumes", "capitulos", "tempo", "inicio", "conclusao", "inicioPessoal"];
+  for (const [indice, manga] of colecao.mangas.entries()) {
+    const titulo = typeof manga?.titulo === "string" ? manga.titulo.trim().slice(0, 160) : "";
+    const falha = (motivo) => new Error(titulo ? `Obra ${indice + 1} («${titulo}»): ${motivo}` : `Obra ${indice + 1}: ${motivo}`);
+    if (!titulo || !situacoesLeitura.includes(manga.situacao)) throw falha("título ou situação de leitura inválidos.");
+    if (colecao.versao === 2) {
+      if (typeof manga.id !== "string" || !manga.id || ids.has(manga.id)) {
+        throw falha("identificador ausente ou duplicado.");
+      }
+      ids.add(manga.id);
+    }
+    if (camposTexto.some((campo) => manga[campo] != null && typeof manga[campo] !== "string")
+      || (Object.hasOwn(manga, "situacaoPessoal") && !situacoesLeitura.includes(manga.situacaoPessoal))
+      || (Object.hasOwn(manga, "progresso") && !progressoValido(manga.progresso?.unidade, manga.progresso?.valor))) {
+      throw falha("dados de leitura inválidos.");
+    }
+    if (Object.hasOwn(manga, "totaisParaCalculo")) {
+      const totais = manga.totaisParaCalculo;
+      if (!totais || typeof totais !== "object" || Array.isArray(totais)
+        || !Object.entries(totais).every(([unidade, ajuste]) => unidadesProgresso.includes(unidade)
+          && Number.isSafeInteger(ajuste?.total) && ajuste.total > 0 && typeof ajuste.tempoMesmoEscopo === "boolean")) {
+        throw falha("totais de leitura inválidos.");
+      }
+    }
+    if (Object.hasOwn(manga, "fonteCadastro")) {
+      const fonte = manga.fonteCadastro;
+      if (!fonte || typeof fonte !== "object" || Array.isArray(fonte)
+        || ["provedor", "consultadaEm", "atualizadaEm", "cacheEm"].some((campo) =>
+          fonte[campo] != null && typeof fonte[campo] !== "string")) {
+        throw falha("fonte de cadastro inválida.");
+      }
+    }
+    if (Object.hasOwn(manga, "capa") && !urlCapaPublicada(manga.capa)) {
+      throw falha("endereço de capa inválido.");
+    }
+    if (Object.hasOwn(manga, "edicaoCapa") && (!manga.edicaoCapa || typeof manga.edicaoCapa.rotulo !== "string"
+      || manga.edicaoCapa.rotulo.length > 400 || typeof manga.edicaoCapa.fonte !== "string"
+      || !/^https:\/\/openlibrary\.org\/books\/OL\d+M$/.test(manga.edicaoCapa.fonte))) {
+      throw falha("edição da capa inválida.");
+    }
+  }
+  return colecao;
+}
+
+function lerBackup(conteudo) {
+  const backup = JSON.parse(conteudo);
+  if (backup?.formato !== formatoBackup || backup.versao !== 1) {
+    throw new Error("Formato de backup não reconhecido.");
+  }
+  return validarColecao(backup.colecao);
+}
+
+/** @param {unknown} falha */
+function mensagemDeValidacaoDaColecao(falha) {
+  if (falha instanceof SyntaxError) return "O conteúdo não é um JSON válido.";
+  return falha instanceof Error ? falha.message : "Não foi possível validar os dados.";
+}
+
+function configurarBackup() {
+  const abrir = document.querySelector("#abrir-backup");
+  const dialogo = document.querySelector("#dialog-backup");
+  const formulario = document.querySelector("#form-backup");
+  const exportar = document.querySelector("#exportar-backup");
+  const seletor = document.querySelector("#arquivo-backup");
+  const confirmar = document.querySelector("#confirmar-backup");
+  const estado = document.querySelector("#estado-backup");
+  const falha = document.querySelector("#erro-backup");
+  let selecao = 0;
+  let restauracao = null;
+
+  function limparSelecao() {
+    selecao += 1;
+    restauracao = null;
+    confirmar.disabled = true;
+    estado.textContent = "";
+    falha.textContent = "";
+    seletor.value = "";
+  }
+
+  abrir.hidden = !podeSalvar;
+  abrir.addEventListener("click", () => {
+    limparSelecao();
+    try {
+      exportar.disabled = !lerColecaoSalva();
+      if (exportar.disabled) estado.textContent = "Não há uma coleção salva para baixar.";
+    } catch (problema) {
+      exportar.disabled = true;
+      falha.textContent = `Não foi possível preparar um backup válido. ${mensagemDeValidacaoDaColecao(problema)}`;
+    }
+    dialogo.showModal();
+  });
+  document.querySelector("#fechar-backup").addEventListener("click", () => dialogo.close());
+  dialogo.addEventListener("close", limparSelecao);
+
+  exportar.addEventListener("click", () => {
+    falha.textContent = "";
+    try {
+      const colecao = lerColecaoSalva();
+      if (!colecao) throw new Error("Nenhuma coleção salva.");
+      const backup = JSON.stringify({ formato: formatoBackup, versao: 1, colecao }, null, 2);
+      const url = URL.createObjectURL(new Blob([backup], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `manga-backlog-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (problema) {
+      falha.textContent = `Não foi possível baixar o backup. ${mensagemDeValidacaoDaColecao(problema)}`;
+    }
+  });
+
+  seletor.addEventListener("change", async () => {
+    const selecionado = seletor.files[0];
+    limparSelecao();
+    if (!selecionado) return;
+    const leitura = selecao;
+    estado.textContent = "Conferindo o backup…";
+    try {
+      const colecao = lerBackup(await selecionado.text());
+      if (leitura !== selecao || !dialogo.open) return;
+      const anterior = localStorage.getItem(chaveColecao);
+      restauracao = { colecao, anterior };
+      const quantidade = colecao.mangas.length;
+      estado.textContent = `${selecionado.name} · ${quantidade} ${quantidade === 1 ? "mangá" : "mangás"}. `
+        + (anterior === null ? "Confirme para salvar esta coleção neste navegador."
+          : "Ao confirmar, a coleção salva será substituída, incluindo situações de leitura e progresso. Baixe um backup antes se quiser mantê-la.");
+      confirmar.textContent = anterior === null ? "Restaurar backup" : "Confirmar substituição";
+      confirmar.disabled = false;
+    } catch (problema) {
+      if (leitura !== selecao || !dialogo.open) return;
+      estado.textContent = "";
+      falha.textContent = `Não foi possível abrir este backup. ${mensagemDeValidacaoDaColecao(problema)} A coleção salva não foi alterada.`;
+    }
+  });
+
+  formulario.addEventListener("submit", (evento) => {
+    evento.preventDefault();
+    if (!podeSalvar || !restauracao || !dialogo.open) return;
+    const { colecao, anterior } = restauracao;
+    try {
+      if (anterior !== localStorage.getItem(chaveColecao)) {
+        limparSelecao();
+        falha.textContent = "A coleção salva mudou em outra aba. Selecione o backup novamente para confirmar a substituição.";
+        return;
+      }
+      colecaoSalva = gravarColecao(colecao.versao === 1 ? adicionarIdentificadores(colecao) : colecao);
+    } catch {
+      falha.textContent = "Não foi possível gravar o backup neste navegador. A coleção anterior não foi alterada.";
+      return;
+    }
+
+    importacaoAtual += 1;
+    importando = false;
+    dialogo.close();
+    limparPrevia();
+    erro.hidden = true;
+    mostrarColecaoSalva();
+    mensagemLeitura.textContent = "Backup restaurado neste navegador.";
+  });
+}
+
+function adicionarIdentificadores(colecao) {
+  return {
+    ...colecao,
+    versao: 2,
+    mangas: colecao.mangas.map((manga) => ({ ...manga, id: crypto.randomUUID() })),
+  };
+}
+
+function gravarColecao(colecao) {
+  localStorage.setItem(chaveColecao, JSON.stringify(validarColecao(colecao)));
+  return colecao;
+}
+
+function salvarPrevia() {
+  if (!podeSalvar || !colecaoEmPrevia?.mangas.length) return;
+  erro.hidden = true;
+
+  try {
+    const existente = localStorage.getItem(chaveColecao);
+    if (existente !== null && existente !== substituicaoConfirmavel) {
+      substituicaoConfirmavel = existente;
+      avisoSubstituicao.hidden = false;
+      salvar.textContent = "Confirmar substituição";
+      return;
+    }
+    colecaoSalva = gravarColecao(adicionarIdentificadores(colecaoEmPrevia));
+  } catch {
+    erro.textContent = "Não foi possível salvar a prévia neste navegador. A coleção anterior, se houver, não foi substituída.";
+    erro.hidden = false;
+    return;
+  }
+
+  limparPrevia();
+  mostrarColecaoSalva();
+}
+
+function limparPrevia() {
+  colecaoEmPrevia = null;
+  substituicaoConfirmavel = undefined;
+  acoesPrevia.hidden = true;
+  avisoSubstituicao.hidden = true;
+  salvar.textContent = "Salvar coleção";
+  atualizarBotaoAdicionar();
+}
+
+function mostrarColecaoSalva(preservarFiltros = false) {
+  painelImportacao.open = false;
+  mostrarCatalogo(colecaoSalva.mangas, "Coleção salva", colecaoSalva.versao === 2, preservarFiltros);
+  mensagem.textContent = colecaoSalva.arquivo
+    ? `Coleção salva neste navegador · ${colecaoSalva.arquivo}`
+    : "Coleção salva neste navegador.";
+}
+
+function podeGerenciarColecao() {
+  return podeSalvar && !importando && !colecaoEmPrevia;
+}
+
+function atualizarBotaoAdicionar() {
+  botaoAdicionarManga.hidden = !podeGerenciarColecao();
+}
+
+function adicionarManga(evento) {
+  evento.preventDefault();
+  if (!podeGerenciarColecao()) return;
+  const campos = formularioAdicionar.elements;
+  const titulo = campos.titulo.value.trim();
+  if (!titulo) {
+    erroAdicionar.textContent = "Informe um título que não esteja vazio.";
+    campos.titulo.focus();
+    return;
+  }
+  const tempo = campos.tempo.value;
+  if (!campos.tempo.validity.valid || (tempo && !/^\d+(\.\d+)?$/.test(tempo))) {
+    erroAdicionar.textContent = "Informe o tempo em horas, por exemplo 2 ou 2,5.";
+    campos.tempo.focus();
+    return;
+  }
+
+  let manga;
+  try {
+    const atual = lerColecaoSalva() ?? { versao: 2, arquivo: "", mangas: [] };
+    const colecao = atual.versao === 1 ? adicionarIdentificadores(atual) : atual;
+    manga = {
+      id: crypto.randomUUID(),
+      titulo,
+      generos: campos.generos.value.trim(),
+      situacao: campos.situacao.value,
+      publicacao: campos.publicacao.value,
+      volumes: campos.volumes.value.trim(),
+      capitulos: campos.capitulos.value.trim(),
+      tempo: tempo ? `${tempo} h` : "",
+      inicio: "",
+      conclusao: "",
+    };
+    const fonteCadastro = cadastroAssistido.fonte();
+    if (fonteCadastro) manga.fonteCadastro = fonteCadastro;
+    const capa = cadastroAssistido.capa();
+    if (capa) aplicarCapaEscolhida(manga, capa);
+    colecao.mangas.push(manga);
+    colecaoSalva = gravarColecao(colecao);
+  } catch {
+    erroAdicionar.textContent = "Não foi possível salvar o mangá. Nenhuma obra foi adicionada.";
+    return;
+  }
+
+  dialogoAdicionar.close();
+  mostrarColecaoSalva(true);
+  const linha = [...titulos.children].find((item) => item.dataset.id === manga.id);
+  mensagemLeitura.textContent = linha.hidden
+    ? `${titulo} foi adicionado. Ele não aparece com os filtros atuais; limpe os filtros para vê-lo.`
+    : `${titulo} foi adicionado à coleção.`;
+  avisoDeCadastro = true;
+}
+
+function configurarCadastroAssistido() {
+  const campos = formularioAdicionar.elements;
+  const lista = document.querySelector("#resultados-busca-manga");
+  const estado = document.querySelector("#estado-busca-manga");
+  const tentarNovamente = document.querySelector("#tentar-busca-manga");
+  const origem = document.querySelector("#fonte-manga");
+  const divergencias = document.querySelector("#divergencias-manga");
+  const baseTempo = document.querySelector("#base-tempo-manga");
+  const avisoDados = document.querySelector("#aviso-dados-manga");
+  const revisaoCapa = document.querySelector("#revisao-capa-cadastro");
+  const botaoCapa = document.querySelector("#buscar-capa-cadastro");
+  const manual = document.querySelector("#preencher-manualmente");
+  const editados = new Set();
+  const sugeridos = new Set();
+  const camposAssistidos = ["publicacao", "volumes", "capitulos", "tempo"];
+  let agendamento;
+  let pedido;
+  let versaoBusca = 0;
+  let obraEscolhida = null;
+  let capaConfirmada = null;
+
+  function abrirBuscaCapa() {
+    const titulo = campos.titulo.value.trim();
+    if (titulo.length < 2) {
+      estado.textContent = "Informe um título para buscar a capa.";
+      campos.titulo.focus();
+      return;
+    }
+    seletorDeCapa.rascunho(titulo, (capa) => {
+      capaConfirmada = capa;
+      revisaoCapa.replaceChildren(criarMiniatura(capa.imagem, "Capa selecionada"),
+        criarTexto("p", rotuloDaEdicao(capa)));
+      revisaoCapa.hidden = false;
+      botaoCapa.textContent = "Trocar capa escolhida";
+    });
+  }
+  botaoCapa.addEventListener("click", abrirBuscaCapa);
+
+  function cancelarBusca() {
+    clearTimeout(agendamento);
+    pedido?.abort();
+    versaoBusca += 1;
+  }
+
+  function limparResultados() {
+    lista.replaceChildren();
+    lista.hidden = true;
+    estado.textContent = "";
+    tentarNovamente.hidden = true;
+  }
+
+  function avisarDadosAusentes() {
+    const rotulos = { publicacao: "publicação", volumes: "volumes", capitulos: "capítulos", tempo: "tempo estimado" };
+    const faltam = camposAssistidos.filter((nome) => !campos[nome].value.trim()).map((nome) => rotulos[nome]);
+    avisoDados.textContent = campos.titulo.value.trim() && faltam.length
+      ? `Se salvar agora, estes dados ficarão sem informação: ${faltam.join(", ")}. Você pode preenchê-los manualmente.`
+      : "";
+  }
+
+  function limparSugestoes() {
+    for (const nome of sugeridos) campos[nome].value = "";
+    sugeridos.clear();
+    obraEscolhida = null;
+    capaConfirmada = null;
+    botaoCapa.textContent = "Buscar capa do volume 1";
+    revisaoCapa.replaceChildren();
+    revisaoCapa.hidden = true;
+    origem.hidden = true;
+    divergencias.replaceChildren();
+    divergencias.hidden = true;
+    baseTempo.textContent = "";
+  }
+
+  function sugerir(nome, valor) {
+    if (editados.has(nome)) return;
+    campos[nome].value = valor;
+    if (valor !== "") sugeridos.add(nome);
+    else sugeridos.delete(nome);
+  }
+
+  function atualizarEstimativa() {
+    if (!obraEscolhida) return;
+    const { capitulos } = obraEscolhida;
+    const minutos = campos.minutos.valueAsNumber;
+    if (!capitulos || campos.capitulos.value.trim() !== capitulos || !campos.minutos.validity.valid
+      || !Number.isFinite(minutos)) {
+      sugerir("tempo", "");
+      baseTempo.textContent = "Sem estimativa automática. Informe o tempo manualmente se desejar.";
+      return;
+    }
+
+    const horas = Math.ceil(Number(capitulos) * minutos * 100 / 60) / 100;
+    sugerir("tempo", String(horas));
+    const status = campos.publicacao.value;
+    const objetivo = status === "Complete" ? "Tempo para ler a obra"
+      : ["Ongoing", "Hiatus"].includes(status) ? "Tempo para alcançar o que já foi publicado"
+        : "Tempo para ler os capítulos informados";
+    const formatar = (valor) => valor.toLocaleString("pt-BR");
+    const texto = `${objetivo}: ${capitulos} capítulos × ${formatar(minutos)} min ≈ ${formatar(horas)} h.`;
+    baseTempo.textContent = editados.has("tempo")
+      ? `Tempo informado manualmente mantido. Referência: ${texto}`
+      : texto;
+  }
+
+  function escolherObra(obra, consulta) {
+    limparSugestoes();
+    const volumes = contagemDoCatalogo(obra.volumes);
+    const capitulos = contagemDoCatalogo(obra.chapters);
+    const status = publicacoes[classificarPublicacao(obra.status)]?.valor ?? "";
+    obraEscolhida = { capitulos: "", consulta };
+    campos.titulo.value = obra.title;
+    const correspondencias = obra.type === "manga" ? (colecaoSalva?.mangas ?? []).filter(
+      (manga) => normalizarBusca(manga.titulo) === normalizarBusca(obra.title),
+    ) : [];
+    sugerirComConferencia("volumes", "volumes", volumes, correspondencias.map((manga) => manga.volumes));
+    sugerirComConferencia("capitulos", "capítulos", capitulos, correspondencias.map((manga) => manga.capitulos));
+    sugerirComConferencia("publicacao", "publicação", status, correspondencias.map(
+      (manga) => publicacoes[classificarPublicacao(manga.publicacao)]?.valor,
+    ));
+    atualizarEstimativa();
+    avisarDadosAusentes();
+
+    const mensagens = [descreverConsultaManga(consulta)];
+    const ausentes = [!volumes && "volumes", !capitulos && "capítulos", !status && "status"].filter(Boolean);
+    if (ausentes.length) mensagens.push(`Não informado pela fonte: ${ausentes.join(", ")}.`);
+    if (status !== "Complete") mensagens.push("A fonte não garante a contagem do capítulo mais recente.");
+    origem.textContent = mensagens.join(" ");
+    origem.hidden = false;
+    lista.hidden = true;
+    estado.textContent = `Obra selecionada: ${obra.title}. Confira os dados e busque a capa do volume 1.`;
+    campos.generos.focus();
+  }
+
+  function sugerirComConferencia(campo, rotulo, remoto, anteriores) {
+    const locais = [...new Set(anteriores.map((valor) => valor?.trim()).filter(Boolean))];
+    const definir = (valor) => {
+      if (campo === "capitulos") obraEscolhida.capitulos = /^\d+$/.test(valor) ? valor : "";
+      sugerir(campo, valor);
+    };
+    if (!remoto || !locais.some((valor) => valor !== remoto)) {
+      definir(remoto);
+      return;
+    }
+    const formatar = (valor) => campo === "publicacao"
+      ? (publicacoes[classificarPublicacao(valor)]?.rotulo ?? valor) : valor;
+    const bloco = document.createElement("div");
+    bloco.append(criarTexto("p", `Divergência em ${rotulo}: Kitsu informa ${formatar(remoto)}; na coleção consta ${locais.map(formatar).join(" / ")}. Escolha um valor ou preencha manualmente.`));
+    const adicionarEscolha = (valor, fonte) => {
+      const botao = criarTexto("button", `Usar ${formatar(valor)} (${fonte}: ${rotulo})`);
+      botao.type = "button";
+      botao.addEventListener("click", () => {
+        editados.delete(campo);
+        definir(valor);
+        atualizarEstimativa();
+        avisarDadosAusentes();
+        bloco.remove();
+        divergencias.hidden = !divergencias.children.length;
+        campos[campo].focus();
+      });
+      bloco.append(botao);
+    };
+    adicionarEscolha(remoto, "Kitsu");
+    for (const valor of locais.filter((local) => local !== remoto)) adicionarEscolha(valor, "coleção salva");
+    divergencias.append(bloco);
+    divergencias.hidden = false;
+  }
+
+  async function buscar(termo, versao) {
+    const controle = new AbortController();
+    pedido = controle;
+    try {
+      const obras = await buscarObrasKitsu(termo, controle.signal);
+      if (versao !== versaoBusca || !dialogoAdicionar.open) return;
+      for (const obra of obras) {
+        const consulta = { provedor: "Kitsu", consultadaEm: new Date().toISOString(), atualizadaEm: obra.atualizadaEm };
+        lista.append(criarResultadoKitsu(obra, () => escolherObra(obra, consulta)));
+      }
+      lista.hidden = !lista.children.length;
+      estado.textContent = lista.hidden
+        ? "Nenhuma obra encontrada. Você pode preencher os dados manualmente."
+        : "Escolha a obra para sugerir os dados.";
+    } catch {
+      if (versao !== versaoBusca || !dialogoAdicionar.open) return;
+      estado.textContent = "Não foi possível consultar o Kitsu. Você pode preencher os dados manualmente.";
+      tentarNovamente.hidden = false;
+    }
+  }
+
+  function agendarBusca() {
+    cancelarBusca();
+    limparResultados();
+    limparSugestoes();
+    avisarDadosAusentes();
+    const termo = campos.titulo.value.trim();
+    if (termo.length < 2) return;
+    const versao = versaoBusca;
+    estado.textContent = "Buscando obras…";
+    agendamento = setTimeout(() => buscar(termo, versao), 450);
+  }
+  campos.titulo.addEventListener("input", agendarBusca);
+  tentarNovamente.addEventListener("click", agendarBusca);
+  manual.addEventListener("click", () => {
+    cancelarBusca();
+    limparResultados();
+    limparSugestoes();
+    avisarDadosAusentes();
+    campos.generos.focus();
+  });
+
+  for (const campo of camposAssistidos) {
+    campos[campo].addEventListener("input", () => {
+      editados.add(campo);
+      sugeridos.delete(campo);
+      atualizarEstimativa();
+      avisarDadosAusentes();
+    });
+  }
+  campos.minutos.addEventListener("input", () => {
+    atualizarEstimativa();
+    avisarDadosAusentes();
+  });
+  dialogoAdicionar.addEventListener("close", () => {
+    if (!dialogoAdicionar.open) cancelarBusca();
+  });
+
+  return {
+    reiniciar() {
+      cancelarBusca();
+      limparResultados();
+      limparSugestoes();
+      editados.clear();
+      avisarDadosAusentes();
+    },
+    fonte: () => obraEscolhida?.consulta,
+    capa: () => capaConfirmada,
+  };
+}
+
+async function buscarObrasKitsu(termo, sinal) {
+  const url = new URL("https://kitsu.app/api/edge/manga");
+  url.search = new URLSearchParams({ "filter[text]": termo, "page[limit]": "8" });
+  const resposta = await fetch(url, {
+    signal: AbortSignal.any([sinal, AbortSignal.timeout(12000)]),
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
+  });
+  if (!resposta.ok) throw new Error("Fonte indisponível");
+  const dados = await resposta.json();
+  if (!Array.isArray(dados.data)) throw new Error("Resposta inválida");
+  const exata = (obra) => obra.type === "manga" && normalizarBusca(obra.title) === normalizarBusca(termo);
+  return dados.data.map(obraDoKitsu).filter(Boolean).sort((a, b) => Number(exata(b)) - Number(exata(a)));
+}
+
+function obraDoKitsu(registro) {
+  const dados = registro?.attributes;
+  if (typeof dados?.canonicalTitle !== "string" || !dados.canonicalTitle.trim()) return null;
+  const status = { finished: "Complete", current: "Ongoing", hiatus: "Hiatus" };
+  const atualizado = Date.parse(dados.updatedAt ?? "");
+  return {
+    title: dados.canonicalTitle,
+    type: dados.subtype,
+    inicio: dados.startDate,
+    volumes: dados.volumeCount,
+    chapters: dados.chapterCount,
+    capa: [dados.posterImage?.medium, dados.posterImage?.small, dados.posterImage?.original].find(urlCapaKitsu),
+    status: status[dados.status] ?? "",
+    atualizadaEm: Number.isFinite(atualizado) ? new Date(atualizado).toISOString() : null,
+  };
+}
+
+function contagemDoCatalogo(valor) {
+  return Number.isSafeInteger(valor) && valor > 0 ? String(valor) : "";
+}
+
+function criarResultadoKitsu(obra, selecionar) {
+  const formatos = { manga: "Mangá", oneshot: "One-shot", novel: "Romance", manhwa: "Manhwa", manhua: "Manhua" };
+  const ano = /^\d{4}/.exec(obra.inicio ?? "")?.[0];
+  const volumes = contagemDoCatalogo(obra.volumes);
+  const info = [formatos[obra.type], ano, volumes && `${volumes} vol.`].filter(Boolean).join(" · ");
+  const item = document.createElement("li");
+  const botao = criarBotao("", (evento) => selecionar(evento.currentTarget));
+  const texto = criarTexto("span", obra.title);
+  if (info) texto.append(criarTexto("small", info));
+  botao.append(criarMiniatura(obra.capa, obra.capa ? "Capa candidata" : "Sem capa"), texto);
+  item.append(botao);
+  return item;
+}
+
+function aplicarCapaEscolhida(manga, capa) {
+  if (capa) manga.capa = capa.imagem;
+  else delete manga.capa;
+  if (capa?.fonte) manga.edicaoCapa = { rotulo: rotuloDaEdicao(capa).slice(0, 400), fonte: capa.fonte };
+  else delete manga.edicaoCapa;
+}
+
+function configurarSeletorDeCapa() {
+  const dialogo = document.querySelector("#dialog-capa");
+  const formulario = document.querySelector("#form-capa");
+  const termo = formulario.elements.termo;
+  const pendente = formulario.elements.pendente;
+  const revisar = document.querySelector("#revisar-capas");
+  const preencher = document.querySelector("#preencher-capas");
+  const progressoLote = document.querySelector("#progresso-capas");
+  const resultados = document.querySelector("#resultados-capa");
+  const estado = document.querySelector("#estado-capa");
+  const fonte = document.querySelector("#fonte-capa");
+  const confirmar = document.querySelector("#confirmar-capa");
+  const retirar = document.querySelector("#retirar-capa");
+  let pedido;
+  let obra;
+  let candidata;
+  let aceitarRascunho;
+  let lote;
+
+  function pendencias() {
+    return catalogoEditavel && podeGerenciarColecao() ? catalogo.filter(
+      (manga) => {
+        const url = enderecoDaCapa(manga);
+        return !url || capasIndisponiveis.get(manga.id) === url;
+      },
+    ) : [];
+  }
+
+  function atualizarPendencias() {
+    const quantidade = pendencias().length;
+    revisar.hidden = !quantidade;
+    revisar.textContent = "Revisar capas pendentes (" + quantidade + ")";
+    revisar.disabled = !!lote;
+    preencher.hidden = !quantidade && !lote;
+    preencher.textContent = lote ? "Parar busca de capas" : "Preencher capas verificadas";
+  }
+
+  function podePreencher(manga) {
+    return !enderecoDaCapa(manga) && !localizarCapa(manga.titulo)?.revisao
+      && chaveParaEditarCapa(manga.titulo) !== "jojo s bizarre adventure";
+  }
+
+  async function preencherCapas() {
+    if (lote) {
+      lote.abort();
+      return;
+    }
+    const pendentes = pendencias();
+    const obras = pendentes.filter(podePreencher);
+    progressoLote.hidden = false;
+    if (!obras.length) {
+      progressoLote.textContent = "Os títulos restantes precisam de revisão individual.";
+      return;
+    }
+    const controle = new AbortController();
+    const geracao = importacaoAtual;
+    lote = controle;
+    atualizarPendencias();
+    const resultadosLote = {
+      gravadas: 0, semCapa: 0, revisao: pendentes.length - obras.length,
+      imagemIndisponivel: 0, falhaConsulta: 0, ignoradas: 0,
+    };
+    let consultadas = 0;
+    let errosSeguidos = 0;
+    let erroAoGravar = false;
+    try {
+      for (const [i, manga] of obras.entries()) {
+        if (controle.signal.aborted || geracao !== importacaoAtual) break;
+        progressoLote.textContent = `Procurando volume 1: ${manga.titulo} (${i + 1} de ${obras.length}). Capas preenchidas: ${resultadosLote.gravadas}.`;
+        let edicoes;
+        try {
+          edicoes = await buscarEdicoesDeCapa(tituloParaBuscarCapa(manga.titulo), controle.signal);
+          errosSeguidos = 0;
+        } catch {
+          if (controle.signal.aborted || geracao !== importacaoAtual) break;
+          consultadas += 1;
+          resultadosLote.falhaConsulta += 1;
+          errosSeguidos += 1;
+          if (errosSeguidos >= 4) break;
+          continue;
+        }
+        if (controle.signal.aborted || geracao !== importacaoAtual) break;
+        const edicao = primeiroVolumeSemAmbiguidade(edicoes);
+        if (!edicao) {
+          consultadas += 1;
+          if (edicoes.length) resultadosLote.revisao += 1;
+          else resultadosLote.semCapa += 1;
+          continue;
+        }
+        const imagemDisponivel = await verificarImagemDeCapa(edicao.imagem, controle.signal);
+        if (controle.signal.aborted || geracao !== importacaoAtual) break;
+        consultadas += 1;
+        if (!imagemDisponivel) {
+          resultadosLote.imagemIndisponivel += 1;
+          continue;
+        }
+        let alterada = false;
+        const atual = editarObraSalva(manga.id, (recente) => {
+          if (recente.titulo !== manga.titulo || !podePreencher(recente)) return;
+          aplicarCapaEscolhida(recente, edicao);
+          alterada = true;
+        });
+        if (alterada) {
+          resultadosLote.gravadas += 1;
+          atualizarObraVisivel(atual);
+          if (obraAberta?.id === atual.id) renderizarDetalhes();
+        } else resultadosLote.ignoradas += 1;
+      }
+    } catch {
+      erroAoGravar = true;
+    } finally {
+      lote = null;
+      atualizarPendencias();
+      const faltam = pendencias().length;
+      const resumo = `Capas de volume 1 preenchidas: ${resultadosLote.gravadas}. Títulos ainda pendentes: ${faltam}.`;
+      const motivos = [
+        ["Sem capa correspondente", resultadosLote.semCapa], ["Exigem revisão da obra ou edição", resultadosLote.revisao],
+        ["Imagem indisponível", resultadosLote.imagemIndisponivel], ["Falha na consulta", resultadosLote.falhaConsulta],
+        ["Pulados por alteração na coleção", resultadosLote.ignoradas], ["Consultas não concluídas", obras.length - consultadas],
+      ].filter(([, quantidade]) => quantidade).map(([rotulo, quantidade]) => `${rotulo}: ${quantidade}.`);
+      const interrupcao = erroAoGravar ? " Não foi possível continuar gravando na coleção."
+        : controle.signal.aborted || geracao !== importacaoAtual ? " Busca interrompida."
+          : resultadosLote.falhaConsulta ? " Tente as consultas que falharam novamente mais tarde." : "";
+      progressoLote.textContent = [resumo, ...motivos].join(" ") + interrupcao;
+    }
+  }
+
+  function limparBusca() {
+    pedido?.abort();
+    resultados.replaceChildren();
+    estado.textContent = "";
+    fonte.hidden = true;
+    candidata = null;
+    confirmar.disabled = true;
+  }
+
+  function mostrarResultado(capa) {
+    const item = document.createElement("li");
+    const descricao = criarTexto("span", capa.titulo);
+    descricao.append(criarTexto("small", rotuloDaEdicao(capa) + (capa.fonte ? " · Open Library" : " · Kitsu")));
+    const miniatura = criarMiniatura(capa.imagem, "Capa candidata");
+    const botao = criarBotao("", async () => {
+      candidata = capa;
+      confirmar.disabled = true;
+      fonte.hidden = !capa.fonte;
+      if (capa.fonte) fonte.href = capa.fonte;
+      for (const opcao of resultados.querySelectorAll("button")) opcao.setAttribute("aria-pressed", String(opcao === botao));
+      estado.textContent = "Conferindo se a imagem está disponível…";
+      try {
+        const imagem = miniatura.querySelector("img");
+        if (!imagem) throw new Error("Sem imagem");
+        await imagem.decode();
+        if (candidata !== capa || !dialogo.open) return;
+        if (imagem.naturalWidth <= 1 || imagem.naturalHeight <= 1) throw new Error("Imagem vazia");
+        confirmar.disabled = false;
+        estado.textContent = "Confira se a obra e a edição estão corretas antes de confirmar.";
+      } catch {
+        if (candidata === capa && dialogo.open) estado.textContent = "Esta imagem não carregou. Selecione outra capa.";
+      }
+    });
+    botao.setAttribute("aria-pressed", "false");
+    botao.append(miniatura, descricao);
+    item.append(botao);
+    return item;
+  }
+
+  async function buscar(evento) {
+    evento?.preventDefault();
+    limparBusca();
+    const titulo = termo.value.trim();
+    if (titulo.length < 2) {
+      estado.textContent = "Digite pelo menos dois caracteres.";
+      return;
+    }
+    const controle = new AbortController();
+    pedido = controle;
+    estado.textContent = "Buscando edições com capa…";
+    let edicoes = [];
+    let falhouEdicao = false;
+    try {
+      edicoes = await buscarEdicoesDeCapa(titulo, controle.signal);
+    } catch {
+      falhouEdicao = true;
+    }
+    if (controle.signal.aborted || !dialogo.open) return;
+    const temVolumeUm = edicoes.some((capa) => capa.volume === 1);
+    let falhouKitsu = false;
+    if (!temVolumeUm) {
+      try {
+        const obras = await buscarObrasKitsu(titulo, controle.signal);
+        edicoes = edicoes.concat(obras.filter((item) => item.capa && normalizarBusca(item.title) === normalizarBusca(titulo))
+          .map((item) => ({ titulo: item.title, imagem: item.capa, prioridade: 6 })));
+      } catch {
+        falhouKitsu = true;
+      }
+    }
+    if (controle.signal.aborted || !dialogo.open) return;
+    resultados.append(...edicoes.map(mostrarResultado));
+    if (temVolumeUm) estado.textContent = "Primeiro volume no topo. Confira a editora e o idioma.";
+    else if (edicoes.length) estado.textContent = falhouEdicao
+      ? "Não foi possível verificar o volume 1 no Open Library. As capas do Kitsu são da série, sem volume verificado."
+      : "Primeiro volume não confirmado. Confira as capas encontradas antes de selecionar.";
+    else if (falhouEdicao || falhouKitsu) estado.textContent = "Não foi possível consultar todas as fontes. Tente novamente ou busque por outro título.";
+    else estado.textContent = "Nenhuma capa correspondente encontrada. Tente o título original ou deixe a obra pendente.";
+  }
+
+  function mostrarObra(manga) {
+    obra = manga;
+    termo.value = tituloParaBuscarCapa(manga.titulo);
+    retirar.hidden = !manga.capa;
+    buscar();
+  }
+
+  function salvarCapa(capa) {
+    if (aceitarRascunho && capa) {
+      aceitarRascunho(capa);
+      dialogo.close();
+      return;
+    }
+    try {
+      const atual = editarObraSalva(obra.id, (manga) => aplicarCapaEscolhida(manga, capa));
+      atualizarObraVisivel(atual);
+      if (obraAberta?.id === atual.id) {
+        renderizarDetalhes();
+        detalhesObra.querySelector("h2")?.focus({ preventScroll: true });
+        detalhesObra.querySelector("[data-estado-detalhes]").textContent = capa ? "Capa salva." : "Capa escolhida removida.";
+      }
+      if (!pendente.closest("[hidden]")) {
+        const lista = pendencias();
+        if (lista.length) {
+          pendente.replaceChildren(...lista.map((manga) => new Option(manga.titulo, manga.id)));
+          mostrarObra(lista[0]);
+          pendente.focus();
+          return;
+        }
+      }
+      dialogo.close();
+      mensagemLeitura.textContent = capa ? "Capa salva: " + atual.titulo + "." : "Capa escolhida removida.";
+    } catch (falha) {
+      estado.textContent = falha.message;
+    }
+  }
+
+  formulario.addEventListener("submit", buscar);
+  preencher.addEventListener("click", preencherCapas);
+  termo.addEventListener("input", limparBusca);
+  pendente.addEventListener("change", () => {
+    const manga = pendencias().find((item) => item.id === pendente.value);
+    if (manga) mostrarObra(manga);
+  });
+  revisar.addEventListener("click", () => {
+    const lista = pendencias();
+    if (!lista.length) return;
+    aceitarRascunho = null;
+    pendente.closest("label").hidden = false;
+    pendente.replaceChildren(...lista.map((manga) => new Option(manga.titulo, manga.id)));
+    dialogo.showModal();
+    mostrarObra(lista[0]);
+  });
+  document.querySelector("#fechar-capa").addEventListener("click", () => dialogo.close());
+  dialogo.addEventListener("close", () => { if (!dialogo.open) limparBusca(); });
+  confirmar.addEventListener("click", () => { if (!confirmar.disabled && candidata) salvarCapa(candidata); });
+  retirar.addEventListener("click", () => salvarCapa(null));
+  return {
+    atualizarPendencias,
+    abrir(manga) {
+      aceitarRascunho = null;
+      pendente.closest("label").hidden = true;
+      dialogo.showModal();
+      mostrarObra(manga);
+    },
+    rascunho(titulo, aceitar) {
+      aceitarRascunho = aceitar;
+      pendente.closest("label").hidden = true;
+      dialogo.showModal();
+      mostrarObra({ titulo });
+    },
+  };
+}
+
+function descreverConsultaManga(consulta) {
+  const formatar = (valor) => new Date(valor).toLocaleString("pt-BR");
+  const fonte = `Fonte consultada: ${consulta.provedor ?? "Jikan (MyAnimeList)"} · ${formatar(consulta.consultadaEm)}.`;
+  if (consulta.atualizadaEm) return `${fonte} Registro da fonte em ${formatar(consulta.atualizadaEm)}.`;
+  return consulta.cacheEm ? `${fonte} Cache de ${formatar(consulta.cacheEm)}.` : fonte;
+}
+
+function pedirRemocao(manga) {
+  if (!podeGerenciarColecao()) return;
+  idParaRemover = manga.id;
+  const nome = manga.generos ? `${manga.titulo} (${manga.generos})` : manga.titulo;
+  avisoRemover.textContent = `Remover “${nome}” da coleção? O progresso salvo desta obra também será removido.`;
+  erroRemover.textContent = "";
+  dialogoRemover.showModal();
+}
+
+function removerManga(evento) {
+  evento.preventDefault();
+  if (!dialogoRemover.open || !podeGerenciarColecao() || !idParaRemover) return;
+
+  let obra;
+  try {
+    const colecao = lerColecaoSalva();
+    obra = colecao?.mangas.find((manga) => manga.id === idParaRemover);
+    if (!obra) {
+      erroRemover.textContent = "A obra não está mais na coleção salva. Reabra a página para atualizar.";
+      return;
+    }
+    colecao.mangas = colecao.mangas.filter((manga) => manga.id !== idParaRemover);
+    colecaoSalva = gravarColecao(colecao);
+  } catch {
+    erroRemover.textContent = "Não foi possível remover o mangá. Nenhuma obra foi removida.";
+    return;
+  }
+
+  dialogoRemover.close();
+  mostrarColecaoSalva(true);
+  botaoAdicionarManga.focus({ preventScroll: true });
+  mensagemLeitura.textContent = `${obra.titulo} foi removido da coleção.`;
+}
+
+function mensagemDaFalha(falha) {
+  // Erros da biblioteca ZIP não são úteis para quem usa a prévia.
+  return falha.code !== undefined || falha instanceof TypeError || falha instanceof ReferenceError
+    ? "Confira se o arquivo é uma planilha .xlsx válida e tente novamente."
+    : falha.message;
+}
+
+function atualizarResumo() {
+  resumo.replaceChildren();
+  const totais = new Map(situacoesLeitura.map((situacao) => [situacao, 0]));
+  for (const linha of titulos.children) {
+    const leitura = linha.dataset.leitura;
+    totais.set(leitura, totais.get(leitura) + 1);
+  }
+  for (const [rotulo, quantidade] of [["Total de títulos", titulos.children.length], ...totais]) {
+    const item = document.createElement("div");
+    item.append(criarTexto("dt", rotulo), criarTexto("dd", String(quantidade)));
+    resumo.append(item);
+  }
+}
+
+function situacaoAtual(manga) {
+  return situacoesLeitura.includes(manga.situacaoPessoal) ? manga.situacaoPessoal : manga.situacao;
+}
+
+function mostrarCatalogo(mangas, titulo, podeEditar = false, preservarFiltros = false) {
+  catalogo = mangas;
+  catalogoEditavel = podeEditar;
+  if (!preservarFiltros || !mangas.some((manga) => manga.id && manga.id === obraAberta?.id)) fecharDetalhes(false);
+  tituloCatalogo.textContent = titulo === "Coleção salva" ? "Catálogo" : titulo;
+  mensagemLeitura.textContent = "";
+  titulos.replaceChildren(...mangas.map(criarEntradaCatalogo));
+  previa.hidden = false;
+  atualizarResumo();
+  mostrarLeiturasAtuais();
+  seletorDeCapa.atualizarPendencias();
+  if (preservarFiltros) atualizarCatalogo();
+  else limparFiltros();
+}
+
+function alterarVisualizacao(capas) {
+  titulos.classList.toggle("modo-capas", capas);
+  modoCapas.setAttribute("aria-pressed", String(capas));
+  modoLista.setAttribute("aria-pressed", String(!capas));
+}
+
+function criarEntradaCatalogo(manga) {
+  const linha = document.createElement("li");
+  linha.dataset.id = manga.id ?? "";
+  linha.dataset.titulo = normalizarBusca(manga.titulo);
+  linha.dataset.leitura = situacaoAtual(manga);
+  linha.dataset.publicacao = classificarPublicacao(manga.publicacao);
+  linha.dataset.tempoMaximo = String(horasMaximasEstimadas(manga.tempo) ?? "");
+  const abrir = criarBotao(manga.titulo, () => abrirDetalhes(manga, abrir), "entrada-catalogo");
+  abrir.setAttribute("aria-expanded", String(obraAberta === manga || !!manga.id && obraAberta?.id === manga.id));
+  abrir.setAttribute("aria-controls", "detalhes-obra");
+  const texto = criarTexto("span", manga.titulo, "titulo-entrada");
+  abrir.replaceChildren(miniaturaDaObra(manga), texto, seloLeitura(manga), resumoProgresso(manga));
+  linha.append(abrir);
+  return linha;
+}
+
+function seloLeitura(manga) {
+  const situacao = situacaoAtual(manga);
+  const selo = criarTexto("span", situacao, "situacao");
+  selo.dataset.situacao = situacao;
+  selo.hidden = situacao === "Sem classificação";
+  return selo;
+}
+
+function resumoProgresso(manga) {
+  const bloco = criarTexto("span", "", "resumo-progresso");
+  const dados = dadosDeProgresso(manga);
+  if (dados.registro) bloco.append(criarTexto("span", dados.registro));
+  if (dados.tempo) bloco.append(criarTexto("span", dados.tempo));
+  else if (!dados.registro && manga.tempo && situacaoAtual(manga) !== "Já li") {
+    bloco.append(criarTexto("span", manga.tempo + " estimadas"));
+  }
+  return bloco;
+}
+
+function mostrarLeiturasAtuais() {
+  const lendo = catalogoEditavel ? catalogo.filter((manga) => situacaoAtual(manga) === "Lendo") : [];
+  continuarLendo.hidden = !lendo.length;
+  leiturasAtuais.replaceChildren(...lendo.map((manga) => {
+    const item = document.createElement("li");
+    item.className = "painel leitura-atual";
+    item.dataset.id = manga.id;
+    const abrir = criarBotao(manga.titulo, () => abrirDetalhes(manga, abrir), "titulo-entrada");
+    const ficha = document.createElement("div");
+    ficha.append(abrir, resumoProgresso(manga));
+    const barra = barraProgresso(dadosDeProgresso(manga).percentual);
+    if (barra) ficha.append(barra);
+    const rapido = criarAvancoRapido(manga);
+    if (rapido) ficha.append(rapido);
+    ficha.append(criarBotao("Editar progresso", (evento) => {
+      abrirDetalhes(manga, evento.currentTarget);
+      const editor = detalhesObra.querySelector("details:has(.editor-progresso)");
+      editor.open = true;
+      editor.querySelector("[name=valor]").focus();
+    }, "editar-atalho"));
+    item.append(miniaturaDaObra(manga), ficha);
+    return item;
+  }));
+}
+
+function criarBotao(texto, acao, classe) {
+  const botao = criarTexto("button", texto, classe);
+  botao.type = "button";
+  botao.addEventListener("click", acao);
+  return botao;
+}
+
+function criarAvancoRapido(manga) {
+  const { progresso } = manga;
+  if (!progresso || situacaoAtual(manga) === "Já li" || !Number.isSafeInteger(Number(progresso.valor))) return null;
+  const dados = dadosDeProgresso(manga);
+  if (Number(progresso.valor) >= Number.MAX_SAFE_INTEGER || (dados.total !== null && Number(progresso.valor) >= dados.total)) return null;
+
+  const botao = criarBotao(progresso.unidade === "capitulo" ? "+1 capítulo" : "+1 volume", (evento) => {
+    try {
+      const obra = editarObraSalva(manga.id, (atual) => {
+        const recente = atual.progresso;
+        if (situacaoAtual(atual) === "Já li" || recente?.unidade !== progresso.unidade || recente.valor !== progresso.valor) {
+          throw new Error("O progresso mudou. Abra o editor para atualizar.");
+        }
+        const { total } = dadosDeProgresso(atual);
+        const proximo = Number(recente.valor) + 1;
+        if (total !== null && proximo > total) throw new Error("O progresso já alcançou o total informado.");
+        atual.progresso = { ...recente, valor: String(proximo) };
+      });
+      const foiNosDetalhes = detalhesObra.contains(evento.currentTarget);
+      atualizarObraVisivel(obra);
+      if (obraAberta?.id === obra.id) renderizarDetalhes();
+      if (foiNosDetalhes) {
+        (detalhesObra.querySelector("[data-avanco]") ?? detalhesObra.querySelector("summary, h2")).focus({ preventScroll: true });
+        detalhesObra.querySelector("[data-estado-detalhes]").textContent = "Progresso salvo.";
+      } else {
+        const alvo = [...leiturasAtuais.children].find((item) => item.dataset.id === manga.id);
+        (alvo?.querySelector("[data-avanco]") ?? alvo?.querySelector("button"))?.focus({ preventScroll: true });
+      }
+      mensagemLeitura.textContent = "Progresso salvo: " + manga.titulo + ".";
+    } catch (falha) {
+      const aviso = detalhesObra.contains(evento.currentTarget)
+        ? detalhesObra.querySelector("[data-estado-detalhes]") : mensagemLeitura;
+      aviso.textContent = falha.message;
+    }
+  }, "avanco-rapido");
+  botao.dataset.avanco = "";
+  return botao;
+}
+
+function editarObraSalva(id, editar) {
+  const colecao = lerColecaoSalva();
+  const obra = colecao?.mangas.find((item) => item.id === id);
+  if (!obra) throw new Error("Esta obra não está mais na coleção salva.");
+  editar(obra);
+  try {
+    colecaoSalva = gravarColecao(colecao);
+  } catch {
+    throw new Error("Não foi possível salvar. Os dados anteriores foram mantidos.");
+  }
+  return obra;
+}
+
+function atualizarObraVisivel(obra) {
+  catalogo = catalogo.map((item) => item.id === obra.id ? obra : item);
+  if (obraAberta?.id === obra.id) obraAberta = obra;
+  const entrada = [...titulos.children].find((item) => item.dataset.id === obra.id);
+  if (entrada) {
+    const nova = criarEntradaCatalogo(obra);
+    if (entrada.contains(origemDetalhes)) origemDetalhes = nova.firstElementChild;
+    entrada.replaceWith(nova);
+  }
+  atualizarResumo();
+  atualizarCatalogo();
+  seletorDeCapa.atualizarPendencias();
+  const origemLeitura = origemDetalhes?.closest(".leitura-atual")?.dataset.id;
+  mostrarLeiturasAtuais();
+  if (origemLeitura) {
+    const leituraAtual = [...leiturasAtuais.children].find((item) => item.dataset.id === origemLeitura);
+    origemDetalhes = leituraAtual?.querySelector(".titulo-entrada") ?? [...titulos.children]
+      .find((item) => item.dataset.id === origemLeitura)?.firstElementChild;
+  }
+}
+
+function abrirDetalhes(manga, origem) {
+  obraAberta = manga;
+  origemDetalhes = origem;
+  for (const entrada of titulos.children) {
+    entrada.firstElementChild.setAttribute("aria-expanded", String(catalogoEditavel ? entrada.dataset.id === manga.id : entrada.contains(origem)));
+  }
+  renderizarDetalhes();
+  posicionarDetalhes();
+  detalhesObra.querySelector("h2").focus({ preventScroll: true });
+}
+
+function posicionarDetalhes() {
+  detalhesDesktop.hidden = !obraAberta || telaCompacta.matches;
+  if (!obraAberta) return;
+  if (telaCompacta.matches) {
+    detalhesCelular.append(detalhesObra);
+    if (!detalhesCelular.open) detalhesCelular.showModal();
+  } else {
+    detalhesDesktop.append(detalhesObra);
+    if (detalhesCelular.open) detalhesCelular.close();
+  }
+}
+
+function fecharDetalhes(restaurarFoco = true) {
+  obraAberta = null;
+  if (detalhesCelular.open) detalhesCelular.close();
+  detalhesDesktop.hidden = true;
+  detalhesDesktop.append(detalhesObra);
+  detalhesObra.replaceChildren();
+  for (const botao of titulos.querySelectorAll('[aria-expanded="true"]')) botao.setAttribute("aria-expanded", "false");
+  if (restaurarFoco) {
+    const origem = origemDetalhes?.isConnected && !origemDetalhes.closest("[hidden]") ? origemDetalhes : buscaTitulo;
+    origem.focus({ preventScroll: true });
+  }
+  origemDetalhes = null;
+}
+
+function renderizarDetalhes() {
+  const manga = obraAberta;
+  if (!manga) return;
+  const cabecalho = document.createElement("header");
+  const titulo = criarTexto("h2", manga.titulo);
+  titulo.id = "titulo-detalhes";
+  titulo.tabIndex = -1;
+  const voltar = criarBotao("Voltar ao catálogo", () => fecharDetalhes(), "voltar-detalhes");
+  const ficha = criarTexto("div", "", "ficha-manga");
+  const indicadores = {
+    leitura: criarTexto("div", "", "restante-leitura"),
+    tempo: criarTexto("p", "", "tempo-restante"),
+  };
+  const estado = criarTexto("p", "", "estado-detalhes");
+  estado.dataset.estadoDetalhes = "";
+  estado.setAttribute("role", "status");
+  const leitor = document.createElement("div");
+  leitor.append(titulo, seloLeitura(manga), indicadores.leitura, indicadores.tempo);
+  ficha.append(miniaturaDaObra(manga), leitor);
+  cabecalho.append(voltar, ficha);
+  detalhesObra.replaceChildren(cabecalho, estado);
+  mostrarRestante(manga, indicadores);
+
+  if (catalogoEditavel) {
+    const acoes = criarTexto("div", "", "acoes-dialogo avanco-detalhes");
+    const rapido = criarAvancoRapido(manga);
+    if (rapido) acoes.append(rapido);
+    if (situacaoAtual(manga) !== "Já li") {
+      const editor = document.createElement("details");
+      editor.append(criarTexto("summary", "Editar progresso"), criarEditorProgresso(manga, indicadores));
+      detalhesObra.append(acoes, editor);
+    }
+    detalhesObra.append(criarEditorLeitura(manga));
+  }
+
+  const publicacao = publicacoes[classificarPublicacao(manga.publicacao)]?.rotulo;
+  const metadados = [
+    ["Publicação", publicacao], ["Capítulos", manga.capitulos], ["Volumes", manga.volumes],
+    ["Gênero", manga.generos], ["Tempo total estimado", manga.tempo],
+    ["Início da leitura", dataInicio(manga) && exibirData(dataInicio(manga))],
+    ["Conclusão", dataIso(manga.conclusao) && exibirData(dataIso(manga.conclusao))],
+  ].filter(([, valor]) => valor);
+  const notas = [["Nota de início da V2", manga.inicio], ["Nota de conclusão da V2", manga.conclusao]]
+    .filter(([, valor]) => typeof valor === "string" && valor.trim() && !dataIso(valor));
+  if (metadados.length || notas.length) {
+    const fichaTecnica = document.createElement("dl");
+    fichaTecnica.className = "metadados-obra";
+    for (const [nome, valor] of [...metadados, ...notas]) fichaTecnica.append(criarTexto("dt", nome), criarTexto("dd", valor));
+    detalhesObra.append(criarTexto("h3", "Sobre a obra"), fichaTecnica);
+  }
+  const capaLocal = localizarCapa(manga.titulo);
+  if (!manga.capa && capaLocal?.revisao) detalhesObra.append(criarTexto("p", capaLocal.revisao, "capa-revisao"));
+  if (manga.edicaoCapa && /^https:\/\/openlibrary\.org\/books\/OL\d+M$/.test(manga.edicaoCapa.fonte)) {
+    const link = criarTexto("a", `Capa · ${manga.edicaoCapa.rotulo}`, "generos");
+    link.href = manga.edicaoCapa.fonte;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    detalhesObra.append(link);
+  }
+  if (manga.fonteCadastro) detalhesObra.append(criarTexto("p", descreverConsultaManga(manga.fonteCadastro), "generos"));
+  if (catalogoEditavel) {
+    const acoes = criarTexto("div", "", "acoes-dialogo");
+    acoes.append(
+      criarBotao(manga.capa || capaLocal?.arquivo ? "Trocar capa" : "Escolher capa", () => seletorDeCapa.abrir(manga)),
+      criarBotao("Remover mangá", () => pedirRemocao(manga)),
+    );
+    detalhesObra.append(criarEditorInicio(manga), acoes);
+  }
+}
+
+function dataIso(valor) {
+  const texto = typeof valor === "string" ? valor.trim() : "";
+  const brasileira = /^(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})$/.exec(texto);
+  const iso = brasileira
+    ? `${brasileira[3].length === 2 ? "20" : ""}${brasileira[3]}-${brasileira[2].padStart(2, "0")}-${brasileira[1].padStart(2, "0")}`
+    : texto;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso) || iso.startsWith("0000")) return "";
+  const data = new Date(`${iso}T00:00:00Z`);
+  return Number.isFinite(data.getTime()) && data.toISOString().slice(0, 10) === iso ? iso : "";
+}
+
+function dataInicio(manga) {
+  return dataIso(Object.hasOwn(manga, "inicioPessoal") ? manga.inicioPessoal : manga.inicio);
+}
+
+function exibirData(iso) {
+  return iso ? iso.split("-").reverse().join("/") : "—";
+}
+
+function criarEditorInicio(manga) {
+  const formulario = editorInicio.content.firstElementChild.cloneNode(true);
+  formulario.setAttribute("aria-label", `Data de início de ${manga.titulo}`);
+  const campo = formulario.elements.inicio;
+  const aviso = formulario.querySelector("[data-inicio-mensagem]");
+  campo.value = dataInicio(manga);
+  campo.addEventListener("input", () => { aviso.textContent = ""; });
+  formulario.addEventListener("submit", (evento) => {
+    evento.preventDefault();
+    const novaData = dataIso(campo.value);
+    if (campo.value && !novaData) {
+      aviso.textContent = "Informe uma data de início válida.";
+      return;
+    }
+    try {
+      const obra = editarObraSalva(manga.id, (atual) => { atual.inicioPessoal = novaData || null; });
+      atualizarObraVisivel(obra);
+      renderizarDetalhes();
+      detalhesObra.querySelector(".editor-inicio input").focus({ preventScroll: true });
+      detalhesObra.querySelector("[data-inicio-mensagem]").textContent = novaData ? "Data de início salva." : "Data de início removida.";
+    } catch (falha) {
+      aviso.textContent = falha.message;
+    }
+  });
+  return formulario;
+}
+
+function criarEditorLeitura(manga) {
+  const formulario = document.createElement("form");
+  formulario.className = "editor-leitura";
+  const rotulo = criarTexto("label", "Minha leitura");
+  const seletor = document.createElement("select");
+  const anterior = situacaoAtual(manga);
+  seletor.setAttribute("aria-label", "Minha leitura de " + manga.titulo);
+  for (const situacao of situacoesLeitura) seletor.add(new Option(situacao, situacao));
+  seletor.value = anterior;
+  rotulo.append(seletor);
+  const botao = criarTexto("button", "Salvar situação");
+  botao.type = "submit";
+  botao.disabled = true;
+  formulario.append(rotulo, botao);
+  seletor.addEventListener("change", () => { botao.disabled = seletor.value === anterior; });
+  formulario.addEventListener("submit", (evento) => {
+    evento.preventDefault();
+    const novaSituacao = seletor.value;
+    if (!situacoesLeitura.includes(novaSituacao) || novaSituacao === anterior) return;
+    try {
+      const obra = editarObraSalva(manga.id, (atual) => { atual.situacaoPessoal = novaSituacao; });
+      atualizarObraVisivel(obra);
+      renderizarDetalhes();
+      detalhesObra.querySelector(".editor-leitura select").focus({ preventScroll: true });
+      detalhesObra.querySelector("[data-estado-detalhes]").textContent = "Situação salva.";
+    } catch (falha) {
+      detalhesObra.querySelector("[data-estado-detalhes]").textContent = falha.message;
+    }
+  });
+  return formulario;
+}
+
+function criarEditorProgresso(manga, indicadores) {
+  const formulario = editorProgresso.content.firstElementChild.cloneNode(true);
+  formulario.setAttribute("aria-label", `Progresso de ${manga.titulo}`);
+  const unidade = formulario.elements.unidade;
+  const valor = formulario.elements.valor;
+  const total = formulario.elements.total;
+  const mesmoEscopo = formulario.elements.mesmoEscopo;
+  const rotuloEscopo = formulario.querySelector("[data-escopo-tempo]");
+  const atual = formulario.querySelector("[data-progresso-atual]");
+  const aviso = formulario.querySelector("[data-progresso-mensagem]");
+  let registro = manga;
+
+  function preencherTotal() {
+    const ajuste = registro.totaisParaCalculo?.[unidade.value];
+    total.value = ajuste?.total ?? "";
+    mesmoEscopo.checked = ajuste?.tempoMesmoEscopo === true;
+    rotuloEscopo.hidden = !total.value;
+  }
+
+  function preencherUnidade() {
+    const progresso = registro.progresso;
+    valor.value = progresso?.unidade === unidade.value ? progresso.valor.replace(".", ",") : "";
+    preencherTotal();
+    valor.removeAttribute("aria-invalid");
+    total.removeAttribute("aria-invalid");
+  }
+
+  unidade.value = registro.progresso?.unidade ?? "capitulo";
+  atual.textContent = rotuloRegistroProgresso(registro.progresso);
+  preencherUnidade();
+  unidade.addEventListener("change", preencherUnidade);
+  total.addEventListener("input", () => {
+    rotuloEscopo.hidden = !total.value;
+    if (!total.value) mesmoEscopo.checked = false;
+  });
+  formulario.addEventListener("input", () => {
+    valor.removeAttribute("aria-invalid");
+    total.removeAttribute("aria-invalid");
+    aviso.textContent = "";
+  });
+  formulario.addEventListener("submit", (evento) => {
+    evento.preventDefault();
+    const salvarTotal = evento.submitter?.value === "total";
+    let novoTotal;
+    let novoProgresso;
+    if (salvarTotal) {
+      const numero = inteiroPositivo(total.value);
+      if (!total.validity.valid || (total.value && numero === null)) {
+        total.setAttribute("aria-invalid", "true");
+        aviso.textContent = "Informe um total inteiro maior que zero ou deixe em branco para usar o total importado.";
+        return;
+      }
+      novoTotal = numero === null ? null : { total: numero, tempoMesmoEscopo: mesmoEscopo.checked };
+    } else {
+      const entrada = valor.value.trim().replace(",", ".");
+      if (!progressoValido(unidade.value, entrada)) {
+        valor.setAttribute("aria-invalid", "true");
+        aviso.textContent = unidade.value === "volume"
+          ? "Informe um volume inteiro maior que zero."
+          : "Informe um capítulo maior que zero, como 12 ou 12,5.";
+        return;
+      }
+      novoProgresso = { unidade: unidade.value, valor: entrada };
+    }
+
+    try {
+      const colecao = lerColecaoSalva();
+      const obra = colecao?.mangas.find((item) => item.id === manga.id);
+      if (!obra) {
+        aviso.textContent = "Esta obra não está mais na coleção salva. Reabra a página antes de editar.";
+        return;
+      }
+      if (salvarTotal) {
+        const totais = { ...obra.totaisParaCalculo };
+        if (novoTotal) totais[unidade.value] = novoTotal;
+        else delete totais[unidade.value];
+        obra.totaisParaCalculo = totais;
+      } else {
+        obra.progresso = novoProgresso;
+      }
+      colecaoSalva = gravarColecao(colecao);
+      registro = obra;
+    } catch {
+      aviso.textContent = "Não foi possível salvar. Os dados anteriores não foram alterados.";
+      return;
+    }
+
+    if (salvarTotal) preencherTotal();
+    else valor.value = registro.progresso.valor.replace(".", ",");
+    atual.textContent = rotuloRegistroProgresso(registro.progresso);
+    mostrarRestante(registro, indicadores);
+    atualizarObraVisivel(registro);
+    const avanco = criarAvancoRapido(registro);
+    detalhesObra.querySelector(".avanco-detalhes").replaceChildren(...(avanco ? [avanco] : []));
+    aviso.textContent = salvarTotal
+      ? (novoTotal ? "Total para cálculo salvo." : "Total manual removido.")
+      : "Progresso salvo.";
+  });
+  return formulario;
+}
+
+function progressoValido(unidade, valor) {
+  if (!unidadesProgresso.includes(unidade) || typeof valor !== "string") return false;
+  const formato = unidade === "volume" ? /^\d+$/ : /^\d+(\.\d+)?$/;
+  return formato.test(valor) && Number(valor) > 0 && Number(valor) <= Number.MAX_SAFE_INTEGER;
+}
+
+function inteiroPositivo(valor) {
+  const texto = String(valor ?? "").trim();
+  const numero = Number(texto);
+  return /^\d+$/.test(texto) && Number.isSafeInteger(numero) && numero > 0 ? numero : null;
+}
+
+function rotuloRegistroProgresso(progresso) {
+  if (!progresso) return "Não registrado";
+  return `${progresso.unidade === "capitulo" ? "Capítulo" : "Volume"} ${progresso.valor.replace(".", ",")} registrado`;
+}
+
+function dadosDeProgresso(manga) {
+  const progresso = manga.progresso;
+  const dados = { total: null, percentual: null, registro: "", restante: "", tempo: "", motivoTempo: "" };
+  if (!progressoValido(progresso?.unidade, progresso?.valor)) return dados;
+
+  const capitulo = progresso.unidade === "capitulo";
+  const unidade = capitulo ? "Cap." : "Vol.";
+  const plural = capitulo ? "capítulos" : "volumes";
+  const ajuste = manga.totaisParaCalculo?.[progresso.unidade];
+  const total = inteiroPositivo(ajuste?.total ?? (capitulo ? manga.capitulos : manga.volumes));
+  const lido = Number(progresso.valor);
+  const publicacao = classificarPublicacao(manga.publicacao);
+  const publicado = ["ongoing", "hiatus"].includes(publicacao);
+  dados.registro = unidade + " " + progresso.valor.replace(".", ",") + (total === null ? "" : " de " + total);
+  dados.total = total;
+  if (total === null) {
+    dados.restante = "Total exato desconhecido.";
+    return dados;
+  }
+  if (lido > total) {
+    dados.restante = "Progresso acima do total informado.";
+    return dados;
+  }
+
+  const faltam = total - lido;
+  dados.percentual = 100 * lido / total;
+  const quantidade = faltam.toLocaleString("pt-BR", { maximumFractionDigits: 12 });
+  const nomeUnidade = faltam === 1 ? (capitulo ? "capítulo" : "volume") : plural;
+  const escopo = publicado ? " publicados" : "";
+  if (faltam > 0) {
+    dados.restante = (faltam === 1 ? "Falta " : "Faltam ") + quantidade + " " + nomeUnidade + (faltam === 1 && publicado ? " publicado" : escopo) + ".";
+  } else if (publicacao === "complete") dados.restante = "Nenhuma unidade restante.";
+  else if (publicado) dados.restante = "Em dia com a publicação.";
+  else dados.restante = "Você chegou ao total informado. A situação da publicação é desconhecida.";
+
+  if ((ajuste && !ajuste.tempoMesmoEscopo) || (!capitulo && !ajuste?.tempoMesmoEscopo)) {
+    dados.motivoTempo = "Para estimar o tempo, confirme no editor que o tempo total cobre as mesmas unidades.";
+    return dados;
+  }
+  const faixa = lerFaixaDeHoras(manga.tempo ?? "");
+  if (!faixa || faixa.minimo > faixa.maximo || faltam === 0) return dados;
+
+  const formatar = (horas) => {
+    const minutos = Math.round(horas * faltam / total * 60);
+    if (!Number.isSafeInteger(minutos)) return horas.toLocaleString("pt-BR") + " h";
+    if (minutos === 0) return "menos de 1 min";
+    const inteiras = Math.floor(minutos / 60);
+    const resto = minutos % 60;
+    return [inteiras && inteiras + " h", resto && resto + " min"].filter(Boolean).join(" ");
+  };
+  const minimo = formatar(faixa.minimo);
+  const maximo = formatar(faixa.maximo);
+  dados.tempo = (minimo === maximo ? maximo : minimo + "–" + maximo) + (publicado ? " para ficar em dia (estimativa)" : " restantes (estimativa)");
+  return dados;
+}
+
+function mostrarRestante(manga, indicadores) {
+  const dados = dadosDeProgresso(manga);
+  const leitura = criarTexto("p", dados.registro || "Progresso não registrado.");
+  indicadores.leitura.replaceChildren(leitura);
+  const barra = barraProgresso(dados.percentual);
+  if (barra) indicadores.leitura.append(criarTexto("p", barra.getAttribute("aria-label")), barra);
+  if (dados.restante) indicadores.leitura.append(criarTexto("p", dados.restante));
+  indicadores.tempo.textContent = dados.tempo || dados.motivoTempo;
+}
+
+function barraProgresso(percentual) {
+  if (percentual === null) return null;
+  const barra = document.createElement("progress");
+  barra.max = 100;
+  barra.value = percentual;
+  const valor = percentual.toLocaleString("pt-BR", { maximumFractionDigits: 1 });
+  barra.setAttribute("aria-label", valor + "% lido");
+  return barra;
+}
+
+function limparFiltros() {
+  buscaTitulo.value = "";
+  filtroLeitura.value = "";
+  filtroPublicacao.value = "";
+  filtroTempo.value = "";
+  atualizarCatalogo();
+}
+
+function atualizarCatalogo() {
+  if (avisoDeCadastro) {
+    mensagemLeitura.textContent = "";
+    avisoDeCadastro = false;
+  }
+  const busca = normalizarBusca(buscaTitulo.value);
+  const leitura = filtroLeitura.value;
+  const publicacao = filtroPublicacao.value;
+  const limite = filtroTempo.value === "" ? null : filtroTempo.valueAsNumber;
+  const tempoValido = filtroTempo.validity.valid;
+  if (tempoValido) filtroTempo.removeAttribute("aria-invalid");
+  else filtroTempo.setAttribute("aria-invalid", "true");
+  let visiveis = 0;
+
+  for (const linha of titulos.children) {
+    const correspondeAoTitulo = linha.dataset.titulo.includes(busca);
+    const correspondeALeitura = !leitura || linha.dataset.leitura === leitura;
+    const correspondeAPublicacao = !publicacao || linha.dataset.publicacao === publicacao;
+    const horas = linha.dataset.tempoMaximo;
+    const cabeNoTempo = limite === null || (horas !== "" && Number(horas) <= limite);
+    linha.hidden = !(tempoValido && correspondeAoTitulo && correspondeALeitura && correspondeAPublicacao && cabeNoTempo);
+    if (!linha.hidden) visiveis += 1;
+  }
+
+  titulos.hidden = visiveis === 0;
+  if (!tempoValido) {
+    resultadoCatalogo.textContent = "Informe um tempo máximo válido em horas, maior ou igual a zero.";
+    return;
+  }
+  resultadoCatalogo.textContent = visiveis === 0
+    ? (titulos.children.length === 0 && !colecaoEmPrevia
+      ? "Sua coleção está vazia. Use Adicionar mangá para começar."
+      : "Nenhum título encontrado.")
+    : `${visiveis} de ${titulos.children.length} títulos`;
+}
+
+function classificarPublicacao(texto) {
+  const status = normalizarBusca(typeof texto === "string" ? texto : "").replace(/^[^a-z]+/, "").trim();
+  return Object.keys(publicacoes).find((id) => publicacoes[id].aliases.includes(status)) ?? "sem-informacao";
+}
+
+function horasMaximasEstimadas(texto) {
+  return lerFaixaDeHoras(texto ?? "")?.maximo ?? null;
+}
+
+function lerFaixaDeHoras(texto) {
+  const faixa = texto.trim().match(/^~?\s*(\d+(?:[.,]\d+)?)(?:\s*[-–—]\s*(\d+(?:[.,]\d+)?))?\s*h$/i);
+  if (!faixa) return null;
+  const minimo = Number(faixa[1].replace(",", "."));
+  const maximo = Number((faixa[2] ?? faixa[1]).replace(",", "."));
+  return Number.isFinite(minimo) && Number.isFinite(maximo) ? { minimo, maximo } : null;
+}
+
+function normalizarBusca(texto) {
+  return texto.trim().toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replaceAll("×", "x");
+}
+
+function miniaturaDaObra(manga) {
+  const endereco = enderecoDaCapa(manga);
+  const miniatura = criarMiniatura(endereco);
+  const imagem = miniatura.querySelector("img");
+  if (imagem && manga.id) {
+    imagem.addEventListener("error", () => {
+      capasIndisponiveis.set(manga.id, endereco);
+      seletorDeCapa.atualizarPendencias();
+    }, { once: true });
+    imagem.addEventListener("load", () => {
+      if (capasIndisponiveis.get(manga.id) !== endereco) return;
+      capasIndisponiveis.delete(manga.id);
+      seletorDeCapa.atualizarPendencias();
+    }, { once: true });
+  }
+  return miniatura;
+}
+
+function enderecoDaCapa(manga) {
+  return urlCapaPublicada(manga.capa) || localizarCapa(manga.titulo)?.arquivo;
+}
+
+function criarTexto(tag, texto, classe) {
+  const elemento = document.createElement(tag);
+  elemento.textContent = texto;
+  if (classe) elemento.className = classe;
+  return elemento;
+}

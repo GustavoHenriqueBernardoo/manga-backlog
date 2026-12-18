@@ -1,0 +1,17 @@
+# Coleções, planilhas e backups pessoais
+*.xlsx
+*.xls
+*.xlsm
+*.csv
+*.tsv
+*.json
+*.zip
+Notas do Manga Backlog.txt
+
+# Configuração e arquivos temporários locais
+.env
+.env.*
+node_modules/
+*.log
+Thumbs.db
+Desktop.ini

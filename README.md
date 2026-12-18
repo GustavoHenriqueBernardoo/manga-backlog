@@ -1,0 +1,18 @@
+# Manga Backlog
+
+Estante pessoal para organizar mangás, escolher a próxima leitura e acompanhar capítulos ou volumes.
+
+## Usar online
+
+Abra o [Manga Backlog no GitHub Pages](https://gustavohenriquebernardoo.github.io/manga-backlog/). Não é preciso baixar o projeto nem criar conta. Use **Adicionar mangá** ou importe uma planilha `.xlsx` com a aba **V2** e os cabeçalhos **Manga**, **Volumes** e **Chapters**.
+
+A coleção e o progresso ficam no navegador, não no GitHub. A versão online começa vazia e não sincroniza com a versão local nem com outros dispositivos. Para levar uma coleção de um endereço ao outro, exporte o backup na origem e restaure no destino. Restaurar substitui a coleção do destino após confirmação.
+
+## Usar localmente
+
+1. Baixe ou clone este repositório. O app roda localmente com o Node.js; não precisa instalar pacotes adicionais.
+2. No Windows, abra [Abrir Manga Backlog.cmd](<./Abrir Manga Backlog.cmd>). Se preferir usar o terminal, execute `node servidor.js` na pasta do projeto e abra [127.0.0.1:43295](http://127.0.0.1:43295/).
+
+O app oferece busca e filtros, modos Lista e Capas, acompanhamento de progresso e exportação e restauração de backups. Use o mesmo perfil e endereço para reencontrar a coleção. O repositório não inclui coleções, planilhas nem backups pessoais.
+
+Cadastro manual, importação e acompanhamento funcionam localmente. As consultas opcionais de cadastro e capas usam Kitsu e Open Library e precisam de internet. As capas oficiais incluídas são creditadas em [capas.js](./capas.js). A leitura de arquivos Excel usa [fflate](./vendor/fflate-LICENSE.txt).
