@@ -9,6 +9,7 @@
 Notas do Manga Backlog.txt
 
 # Configuração e arquivos temporários locais
+/.codex/arquivo/*.toml.bak
 .env
 .env.*
 node_modules/
