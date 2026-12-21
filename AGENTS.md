@@ -35,92 +35,33 @@ o pedido original, os critérios e a referência de comparação e mantenha
 o parecer separado da implementação. Commits, push e publicação dependem
 da autorização do usuário.
 
-O agente principal coordena os especialistas arquiteto,
-implementador, revisor e cronista conforme a complexidade, o risco
-e as necessidades da tarefa.
+O agente principal planeja, implementa, corrige, testa e integra os resultados.
+Nenhum subagente pode ser acionado sem autorização explícita do usuário.
+No Codex, o Pesquisador atua somente em pesquisa técnica extensa solicitada.
+O Juiz atua somente por convocação autorizada, inclusive quando prevista na
+skill fechar-etapa. A revisão ocorre em sessão separada de somente leitura,
+com aprovação de elevação desabilitada. O principal entrega o pedido original,
+critérios, referência completa e evidências da versão, excluindo credenciais.
+Na sessão normal, corrija achados autorizados, repita os testes pertinentes e
+proponha nova revisão quando necessária. Registre o parecer e realize commit
+autorizado somente depois do veredito favorável para a versão entregue.
+Se houver lacuna material ou reprovação, registre e investigue antes de concluir.
+O Cronista permanece temporariamente disponível mediante autorização explícita.
+Proponha revisão independente para mudanças com risco relevante a dados,
+persistência, backups, importação, segurança, integrações, fluxos essenciais
+ou regras de negócio. Quando houver delegação autorizada, forneça objetivo,
+limites, critérios e resultados esperados; mantenha o julgamento independente
+em contexto separado e evite delegações recursivas, trabalho duplicado ou
+edições concorrentes. Paralelismo apenas em tarefas independentes.
+No Claude, respeite a disponibilidade dos perfis e controles equivalentes,
+preservando as mesmas responsabilidades e autorizações.
 
-Utilize os subagentes explicitamente quando as condições abaixo
-forem atendidas. Preserve as instruções do usuário e todas as
-regras de aprovação deste projeto.
-
-O agente principal permanece responsável pela integração dos
-resultados, resolução de divergências e entrega final.
-
-### Seleção dos especialistas
-
-- Resolva diretamente tarefas simples, localizadas e de baixo
-  risco quando a delegação não trouxer benefício concreto.
-
-- Utilize o arquiteto para funcionalidades relevantes, decisões
-  estruturais, alternativas técnicas com consequências diferentes,
-  mudanças de persistência, migrações, integrações ou problemas
-  cuja causa ou solução ainda sejam incertas.
-
-- Utilize o implementador para desenvolver funcionalidades,
-  executar correções ou realizar alterações autorizadas que
-  exijam trabalho técnico substancial e testes.
-
-- Utilize o revisor para mudanças que afetem dados, persistência,
-  backups, importação, segurança, integrações, fluxos essenciais,
-  regras de negócio ou componentes com risco relevante de regressão.
-  Utilize-o também quando o usuário solicitar revisão independente.
-
-- Utilize o cronista ao concluir mudanças substanciais, decisões
-  duradouras, investigações relevantes ou sessões com trabalho
-  pendente que precise ser retomado posteriormente.
-
-Não mobilize todos os especialistas automaticamente.
-
-### Delegação
-
-Forneça a cada especialista o objetivo, o pedido original relevante,
-as restrições aplicáveis, o escopo autorizado e os resultados esperados.
-
-Informe os arquivos ou responsabilidades atribuídos a quem puder
-editar o projeto.
-
-Evite delegações recursivas, trabalho duplicado e edição concorrente
-dos mesmos arquivos.
-
-Execute em paralelo apenas atividades realmente independentes.
-
-A instalação dos perfis não elimina as exigências de aprovação
-do usuário previstas neste documento.
-
-### Planejamento e implementação
-
-Para mudanças relevantes, solicite ao arquiteto um plano com
-critérios de aceitação verificáveis.
-
-Analise a recomendação e obtenha as aprovações necessárias antes
-de iniciar as alterações correspondentes.
-
-O implementador deve preservar a coleção, os backups, os formatos
-anteriores e os comportamentos existentes fora do escopo aprovado.
-
-Quando uma verificação envolver a coleção salva, utilize dados
-fictícios em perfil separado.
-
-### Revisão independente
-
-O revisor deve receber o pedido original, os critérios de aceitação,
-a referência de comparação e o escopo das alterações.
-
-Sempre que possível, permita que forme sua avaliação inicial sem
-influência das conclusões do arquiteto ou do implementador.
-
-O revisor não pode editar arquivos do projeto.
-
-Diante de um parecer REPROVADO, encaminhe os defeitos confirmados
-ao implementador dentro do escopo autorizado e solicite nova revisão.
-
-Diante de um parecer INCONCLUSIVO, investigue as lacunas materiais
-antes de declarar o trabalho aprovado.
-
-Após duas rodadas sem resolução do mesmo problema, reavalie a causa,
-a estratégia e as limitações antes de continuar.
-
-Um parecer APROVADO não substitui decisões reservadas ao usuário.
+Para mudanças relevantes, o principal planeja com critérios verificáveis e
+obtém as aprovações necessárias. Preserve coleção, backups, formatos antigos
+e comportamentos fora do escopo. Para verificações envolvendo coleção salva,
+utilize dados fictícios em perfil separado.
+Após duas rodadas sem resolução, reavalie a causa e estratégia. Um parecer
+APROVADO não substitui decisões reservadas ao usuário.
 
 ### Memória técnica
 
