@@ -1,0 +1,33 @@
+# Progresso — Manga Backlog
+
+## Estado atual
+
+Aplicativo local e online para organizar mangás, escolher leituras e acompanhar capítulos e volumes. Usa JavaScript, HTML e CSS, com Node.js como lançador local. A coleção permanece no navegador, sem sincronização automática entre endereços ou dispositivos. Cadastro, importação e acompanhamento funcionam localmente; consultas opcionais de cadastro e capas usam internet.
+
+A versão do projeto em `develop` preserva o aplicativo e os dados existentes. Codex e Claude compartilham as regras em [AGENTS.md](AGENTS.md). A última mudança concluída foi a coordenação dos agentes (`f9a2323`). A memória técnica foi consolidada neste PROGRESSO.md na etapa 2A, conforme aprovação do usuário.
+
+## Próximos passos
+
+- No próximo trabalho que afetar a coleção, verificar abertura, restauração e recuperação de falhas com dados fictícios em perfil separado.
+- Reavaliar o armazenamento somente quando medições justificarem uma mudança. A migração para IndexedDB não foi aprovada.
+- No Bloco 2D da infraestrutura, validar `fechar-etapa` em uma etapa pequena do projeto, incluindo a atualização deste arquivo e revisão autorizada pelo Juiz.
+
+## Decisões técnicas
+
+- **Perfis e colaboração:** as regras de Codex e Claude ficam em [AGENTS.md](AGENTS.md).
+- **Coleção e compatibilidade:** manter o armazenamento no navegador enquanto não houver evidência que justifique migrar. A coleção versão 2 utiliza identificadores individuais para preservar obras homônimas; abrir uma coleção versão 1 prepara os identificadores. Referência: `carregarColecaoSalva`, `validarColecao` e `adicionarIdentificadores` em [app.js](app.js).
+- **Restauração:** o formato de backup possui versão própria; o leitor aceita backup versão 1 com coleção versão 1 ou 2. A restauração valida os dados, exige confirmação e substitui a coleção de destino. Interromper se outra aba alterar os dados após a seleção; isso evita sobrescrever mudanças recentes. Referência: `lerBackup` e `configurarBackup` em [app.js](app.js).
+- **Importação:** a aba V2 da planilha fornece prévia; os cabeçalhos identificam os campos mesmo se as colunas mudarem de posição. A gravação exige ação explícita. Referência: [importar-v2.js](importar-v2.js) e `salvarPrevia` em [app.js](app.js).
+
+## Validações
+
+- Nenhuma nova verificação funcional do aplicativo ou acesso à coleção pessoal foi realizado nesta migração documental.
+- O teste da skill `fechar-etapa` no Manga Backlog está pendente para o Bloco 2D da infraestrutura.
+
+## Histórico
+
+- 2026-12-18 — Primeira versão do Manga Backlog publicada (`b24f1a7`).
+- 2026-12-19 — Contratos de dados e regras do projeto documentados.
+- 2026-12-20 — Regras e memória compartilhadas entre Codex e Claude (`a2da2a7`).
+- 2026-12-21 — Coordenação atualizada para Juiz e Pesquisador (`f9a2323`).
+- 2026-12-21 — Etapa 2A: memória técnica consolidada no PROGRESSO.md.

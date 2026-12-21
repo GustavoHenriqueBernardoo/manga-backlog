@@ -65,19 +65,15 @@ APROVADO não substitui decisões reservadas ao usuário.
 
 ### Memória técnica
 
-Consulte os registros técnicos relevantes antes de retomar
-trabalhos anteriores.
-
-O cronista deve atualizar exclusivamente a documentação autorizada,
-preservar o histórico e distinguir atividades concluídas, planejadas
-e bloqueadas.
-
-Registre decisões, justificativas, alterações, testes, pareceres,
-riscos e próximos passos relevantes.
-
-Mantenha a documentação técnica deste projeto no próprio repositório.
+Consulte [PROGRESSO.md](PROGRESSO.md) antes de retomar trabalho anterior.
+O agente principal atualiza esse arquivo uma vez por etapa na sessão normal,
+com estado atual, próximos passos, decisões justificadas, validações e uma
+linha curta no histórico. Reutilize a entrada da mesma etapa para evitar
+duplicação. Registre também impedimentos e resultados pendentes com precisão.
+Os detalhes das alterações ficam nos commits autorizados.
 Não registre coleções pessoais, backups, credenciais ou informações
-confidenciais.
+confidenciais. O Cronista continua disponível temporariamente apenas mediante
+autorização explícita; toda memória de projeto permanece em PROGRESSO.md.
 
 ### Responsabilidade final
 
