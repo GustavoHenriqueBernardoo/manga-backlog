@@ -46,7 +46,6 @@ Na sessão normal, corrija achados autorizados, repita os testes pertinentes e
 proponha nova revisão quando necessária. Registre o parecer e realize commit
 autorizado somente depois do veredito favorável para a versão entregue.
 Se houver lacuna material ou reprovação, registre e investigue antes de concluir.
-O Cronista permanece temporariamente disponível mediante autorização explícita.
 Proponha revisão independente para mudanças com risco relevante a dados,
 persistência, backups, importação, segurança, integrações, fluxos essenciais
 ou regras de negócio. Quando houver delegação autorizada, forneça objetivo,
@@ -72,8 +71,7 @@ linha curta no histórico. Reutilize a entrada da mesma etapa para evitar
 duplicação. Registre também impedimentos e resultados pendentes com precisão.
 Os detalhes das alterações ficam nos commits autorizados.
 Não registre coleções pessoais, backups, credenciais ou informações
-confidenciais. O Cronista continua disponível temporariamente apenas mediante
-autorização explícita; toda memória de projeto permanece em PROGRESSO.md.
+confidenciais. Toda memória de projeto permanece em PROGRESSO.md.
 
 ### Responsabilidade final
 
