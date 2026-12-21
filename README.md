@@ -16,3 +16,7 @@ A coleção e o progresso ficam no navegador, não no GitHub. A versão online c
 O app oferece busca e filtros, modos Lista e Capas, acompanhamento de progresso e exportação e restauração de backups. Use o mesmo perfil e endereço para reencontrar a coleção. O repositório não inclui coleções, planilhas nem backups pessoais.
 
 Cadastro manual, importação e acompanhamento funcionam localmente. As consultas opcionais de cadastro e capas usam Kitsu e Open Library e precisam de internet. As capas oficiais incluídas são creditadas em [capas.js](./capas.js). A leitura de arquivos Excel usa [fflate](./vendor/fflate-LICENSE.txt).
+
+## Desenvolvimento
+
+Para retomar o trabalho, consulte [AGENTS.md](AGENTS.md) e [PROGRESSO.md](PROGRESSO.md).

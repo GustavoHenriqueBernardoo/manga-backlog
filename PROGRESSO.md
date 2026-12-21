@@ -4,13 +4,13 @@
 
 Aplicativo local e online para organizar mangás, escolher leituras e acompanhar capítulos e volumes. Usa JavaScript, HTML e CSS, com Node.js como lançador local. A coleção permanece no navegador, sem sincronização automática entre endereços ou dispositivos. Cadastro, importação e acompanhamento funcionam localmente; consultas opcionais de cadastro e capas usam internet.
 
-A versão do projeto em `develop` preserva o aplicativo e os dados existentes. Codex e Claude compartilham as regras em [AGENTS.md](AGENTS.md). A última mudança concluída foi a coordenação dos agentes (`f9a2323`). A memória técnica foi consolidada neste PROGRESSO.md na etapa 2A, conforme aprovação do usuário.
+A versão do projeto em `develop` preserva o aplicativo e os dados existentes. Codex e Claude compartilham as regras em [AGENTS.md](AGENTS.md). A última mudança concluída foi a coordenação dos agentes (`f9a2323`). A memória técnica foi consolidada neste PROGRESSO.md na etapa 2A. A etapa documental 2D-01 acrescentou ao README os links para AGENTS.md e PROGRESSO.md; o fechamento foi concluído após revisão independente favorável.
 
 ## Próximos passos
 
 - No próximo trabalho que afetar a coleção, verificar abertura, restauração e recuperação de falhas com dados fictícios em perfil separado.
 - Reavaliar o armazenamento somente quando medições justificarem uma mudança. A migração para IndexedDB não foi aprovada.
-- No Bloco 2D da infraestrutura, validar `fechar-etapa` em uma etapa pequena do projeto, incluindo a atualização deste arquivo e revisão autorizada pelo Juiz.
+- Aguardar avaliação do resultado do Bloco 2D da infraestrutura.
 
 ## Decisões técnicas
 
@@ -22,7 +22,7 @@ A versão do projeto em `develop` preserva o aplicativo e os dados existentes. C
 ## Validações
 
 - Nenhuma nova verificação funcional do aplicativo ou acesso à coleção pessoal foi realizado nesta migração documental.
-- O teste da skill `fechar-etapa` no Manga Backlog está pendente para o Bloco 2D da infraestrutura.
+- Etapa 2D-01: links do README conferidos, conteúdo anterior preservado e Juiz APROVADO em uma nova sessão MXC read-only/never, sem erros inesperados. Inspeção documental EXECUTADA E APROVADA; testes funcionais NÃO APLICÁVEIS. A entrada anterior foi atualizada após o parecer, sem duplicação.
 
 ## Histórico
 
@@ -31,3 +31,4 @@ A versão do projeto em `develop` preserva o aplicativo e os dados existentes. C
 - 2026-12-20 — Regras e memória compartilhadas entre Codex e Claude (`a2da2a7`).
 - 2026-12-21 — Coordenação atualizada para Juiz e Pesquisador (`f9a2323`).
 - 2026-12-21 — Etapa 2A: memória técnica consolidada no PROGRESSO.md.
+- 2026-12-21 — Etapa 2D-01: links de desenvolvimento adicionados ao README; fechar-etapa validada com parecer APROVADO.
