@@ -1196,7 +1196,9 @@ function mostrarLeiturasAtuais() {
     ficha.append(criarBotao("Editar progresso", (evento) => {
       abrirEditorProgresso(manga, evento.currentTarget).valor.focus();
     }, "editar-atalho"));
-    item.append(miniaturaDaObra(manga), abrir, ficha);
+    const estado = criarTexto("p", "", "estado-leitura");
+    estado.setAttribute("role", "status");
+    item.append(miniaturaDaObra(manga), abrir, ficha, estado);
     const restante = criarRestanteDaLeitura(manga);
     if (restante) item.append(restante);
     return item;
@@ -1257,6 +1259,10 @@ function criarBotao(texto, acao, classe) {
   return botao;
 }
 
+/**
+ * Botão "+1" do cartão e dos detalhes. O aviso aparece no lugar em que o botão foi usado.
+ * @param {Record<string, any>} manga @returns {HTMLButtonElement | null} nulo quando não há próxima unidade inteira
+ */
 function criarAvancoRapido(manga) {
   const { progresso } = manga;
   if (!progresso || situacaoAtual(manga) === "Já li" || !Number.isSafeInteger(Number(progresso.valor))) return null;
@@ -1281,14 +1287,21 @@ function criarAvancoRapido(manga) {
       if (foiNosDetalhes) {
         (detalhesObra.querySelector("[data-avanco]") ?? detalhesObra.querySelector("summary, h2")).focus({ preventScroll: true });
         detalhesObra.querySelector("[data-estado-detalhes]").textContent = "Progresso salvo.";
-      } else {
-        const alvo = [...leiturasAtuais.children].find((item) => item.dataset.id === manga.id);
-        (alvo?.querySelector("[data-avanco]") ?? alvo?.querySelector("button"))?.focus({ preventScroll: true });
       }
-      mensagemLeitura.textContent = "Progresso salvo: " + manga.titulo + ".";
+      const cartao = foiNosDetalhes ? null : [...leiturasAtuais.children].find((item) => item.dataset.id === manga.id);
+      mensagemLeitura.textContent = cartao ? "" : "Progresso salvo: " + manga.titulo + ".";
+      if (cartao) {
+        const estado = cartao.querySelector(".estado-leitura");
+        const foco = cartao.querySelector("[data-avanco]") ?? cartao.querySelector("button");
+        estado.textContent = "Progresso salvo.";
+        // O cartão foi refeito, então o leitor de tela recebe o aviso junto com o foco.
+        foco.ariaDescribedByElements = [estado];
+        foco.focus({ preventScroll: true });
+      }
     } catch (falha) {
-      const aviso = detalhesObra.contains(evento.currentTarget)
-        ? detalhesObra.querySelector("[data-estado-detalhes]") : mensagemLeitura;
+      const aviso = evento.currentTarget.closest(".leitura-atual")?.querySelector(".estado-leitura")
+        ?? detalhesObra.querySelector("[data-estado-detalhes]");
+      mensagemLeitura.textContent = "";
       aviso.textContent = falha.message;
     }
   }, "avanco-rapido");

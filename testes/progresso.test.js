@@ -141,6 +141,65 @@ test("catálogo e detalhes escrevem o tempo como o cartão", () => {
   assert.equal(semConfirmar.motivoTempo, "Para estimar o tempo, confirme no editor que o tempo total cobre as mesmas unidades.");
 });
 
+/**
+ * Aciona o "+1" numa página simulada, com o salvamento do próprio app.
+ * @param {{nosDetalhes?: boolean, falha?: boolean, cartaoSumiu?: boolean}} [situacao]
+ */
+function avancar({ nosDetalhes = false, falha = false, cartaoSumiu = false } = {}) {
+  /** @type {Record<string, any>} */
+  const pagina = createContext({ crypto });
+  runInContext([...constantes, ...funcoes].join("\n"), pagina);
+  const obra = porVolume("2", { id: "a" });
+  let salva = { versao: 2, arquivo: "", mangas: [obra] };
+  const criarLugar = () => {
+    const estado = { textContent: "" };
+    /** @type {Record<string, any>} */
+    const botao = { focado: false, focus() { botao.focado = true; } };
+    return { estado, botao, dataset: { id: "a" }, querySelector: (/** @type {string} */ seletor) => (/estado/.test(seletor) ? estado : botao) };
+  };
+  const [antigo, refeito, detalhes] = [criarLugar(), criarLugar(), criarLugar()];
+  Object.assign(pagina, {
+    obraAberta: null,
+    mensagemLeitura: { textContent: "aviso anterior" },
+    leiturasAtuais: { children: [antigo] },
+    detalhesObra: { ...detalhes, contains: () => nosDetalhes },
+    lerColecaoSalva: () => structuredClone(salva),
+    gravarColecao: (/** @type {typeof salva} */ colecao) => { if (falha) throw new Error("cheio"); return salva = colecao; },
+    atualizarObraVisivel: () => { pagina.leiturasAtuais.children = cartaoSumiu ? [] : [refeito]; },
+    criarBotao: (/** @type {string} */ _texto, /** @type {Function} */ acao) => ({ acao, dataset: {} }),
+  });
+  pagina.criarAvancoRapido(obra).acao({ currentTarget: { closest: () => (nosDetalhes ? null : antigo) } });
+  return {
+    valor: salva.mangas[0].progresso?.valor, noCartaoAntigo: antigo.estado.textContent, noCartao: refeito.estado.textContent,
+    nosDetalhes: detalhes.estado.textContent, noCatalogo: pagina.mensagemLeitura.textContent, refeito, detalhes,
+  };
+}
+
+test("aviso do \"+1\" aparece onde o botão foi usado", async (t) => {
+  await t.test("no cartão, com o foco e a descrição no botão refeito", () => {
+    const { valor, noCartao, nosDetalhes, noCatalogo, refeito } = avancar();
+    assert.deepEqual([valor, noCartao, nosDetalhes, noCatalogo], ["3", "Progresso salvo.", "", ""]);
+    assert.equal(refeito.botao.focado, true);
+    assert.equal(refeito.botao.ariaDescribedByElements[0], refeito.estado);
+  });
+  await t.test("falha ao salvar avisa no cartão e mantém o progresso", () => {
+    const { valor, noCartaoAntigo, nosDetalhes, noCatalogo } = avancar({ falha: true });
+    assert.deepEqual([valor, noCartaoAntigo, nosDetalhes, noCatalogo], ["2", "Não foi possível salvar. Os dados anteriores foram mantidos.", "", ""]);
+  });
+  await t.test("nos detalhes", () => {
+    const { valor, noCartao, nosDetalhes, noCatalogo, detalhes } = avancar({ nosDetalhes: true });
+    assert.deepEqual([valor, noCartao, nosDetalhes, noCatalogo], ["3", "", "Progresso salvo.", "Progresso salvo: Ensaio."]);
+    assert.equal(detalhes.botao.focado, true);
+  });
+  await t.test("falha nos detalhes", () => {
+    const { noCartao, nosDetalhes, noCatalogo } = avancar({ nosDetalhes: true, falha: true });
+    assert.deepEqual([noCartao, nosDetalhes, noCatalogo], ["", "Não foi possível salvar. Os dados anteriores foram mantidos.", ""]);
+  });
+  await t.test("no catálogo, se o cartão deixou de existir", () => {
+    assert.equal(avancar({ cartaoSumiu: true }).noCatalogo, "Progresso salvo: Ensaio.");
+  });
+});
+
 test("CA-05: coleções e backups das versões 1 e 2 continuam aceitos", async (t) => {
   const colecoes = [
     { versao: 1, arquivo: "ficticia.xlsx", mangas: [porVolume("2"), porCapitulo("30")] },

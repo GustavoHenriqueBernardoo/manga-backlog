@@ -82,10 +82,12 @@ summary { cursor: pointer; }
 #continuar-lendo { margin-bottom: 1.5rem; }
 #leituras-atuais, .titulos-catalogo, .resultados-obras { display: grid; list-style: none; padding: 0; margin: 0; gap: 0.5rem; }
 #leituras-atuais { grid-template-columns: repeat(auto-fit, minmax(min(100%, 23.5rem), 1fr)); margin-top: 0.75rem; }
-.leitura-atual { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.4fr); gap: 0.3rem 0.8rem; align-content: start; padding: 0.8rem; min-width: 0; }
+.leitura-atual { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.4fr); column-gap: 0.8rem; align-content: start; padding: 0.8rem; min-width: 0; }
 .leitura-atual > .miniatura { grid-row: 1 / span 2; align-self: center; }
-.leitura-atual .titulo-entrada { grid-column: 2 / -1; justify-self: start; background: transparent; border: 0; padding: 0; text-align: left; }
-.restante-atual { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); align-content: start; gap: 0.4rem 1rem; font-size: 0.85rem; overflow-wrap: anywhere; }
+.leitura-atual .titulo-entrada { grid-column: 2 / -1; justify-self: start; margin-bottom: 0.3rem; background: transparent; border: 0; padding: 0; text-align: left; }
+.estado-leitura { grid-column: 2 / -1; font-size: 0.85rem; }
+.estado-leitura:not(:empty) { margin-top: 0.4rem; }
+.restante-atual { grid-area: 2 / 3; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); align-content: start; gap: 0.4rem 1rem; font-size: 0.85rem; overflow-wrap: anywhere; }
 .restante-atual p + p { color: var(--secundaria); }
 .leitura-atual .avanco-rapido { margin-top: 0.45rem; }
 .leitura-atual progress { display: block; width: 100%; accent-color: var(--destaque); }
@@ -191,7 +193,7 @@ body:has(#detalhes-celular[open]) { overflow: hidden; }
 
 @media (max-width: 34rem) {
   .leitura-atual { grid-template-columns: auto minmax(0, 1fr); }
-  .restante-atual { grid-column: 1 / -1; margin-top: 0.3rem; padding-top: 0.6rem; border-top: 1px solid var(--borda); }
+  .restante-atual { grid-area: auto / 1 / auto / -1; margin-top: 0.6rem; padding-top: 0.6rem; border-top: 1px solid var(--borda); }
   .titulos-catalogo.modo-capas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .controles-catalogo label:has([type="search"]) { flex-basis: 100%; }
 }
