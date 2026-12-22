@@ -73,6 +73,8 @@ test("reconhece os formatos de numeração dos capítulos", async (t) => {
     ["faixa depois de dois-pontos", "*Mission: 128–137\n*Short Mission: 19", 137],
     ["itens de uma lista sem marcador", "{{Unbulleted list\n|111. \"Um\"\n|Bonus Chapter: \"Extra\"\n|113. \"Dois\"\n}}", 113],
     ["negrito antes do número", "* '''44. Fim'''", 44],
+    ["lista dentro de outra é um item só", "{{Numbered list|\"Um\"|\"Dois\"|{{Numbered list|\"a\"|\"b\"}}|\"Quatro\"}}", 4],
+    ["a lista de dentro também conta", "{{Numbered list|{{Numbered list|start=40|\"a\"|\"b\"}}|\"Dois\"}}", 41],
     ["número impossível", "{{Numbered list|start=99999999999999999999|\"Um\"}}", 0],
     ["sem números", "* \"Um\"\n* Bonus", 0],
     ["número no meio do texto não conta", "* The story of 300 men", 0],
@@ -183,6 +185,8 @@ test("conta volumes lançados e separa a edição que reúne volumes", async (t)
     const semFecho = `${volumes(3).replace("}}\n{{Graphic", "\n{{Graphic")}\n}}`;
     const comChaveAMais = volumes(3).replace("\n{{Graphic", "\n{{{Graphic");
     for (const texto of [semFecho, comChaveAMais]) igual(app.lerVolumes(texto).map((/** @type {Dados} */ { numero }) => numero), [1, 2, 3]);
+    const comCapitulos = `${volumes(3, (n) => ({ ChapterList: `* ${n * 10}. "Fim"` })).replace("}}\n{{Graphic", "\n{{Graphic")}\n}}`;
+    igual(app.lerVolumes(comCapitulos).map((/** @type {Dados} */ { capitulo }) => capitulo), [10, 20, 30], "Cada volume fica só com os seus capítulos.");
   });
 });
 
@@ -208,8 +212,14 @@ test("lê o último capítulo e descarta os números que não servem", async (t)
 test("uma página estragada não trava a leitura nem esconde os números", async (t) => {
   /** @param {string} trecho @param {number} letras @returns {string} */
   const repetir = (trecho, letras) => trecho.repeat(Math.ceil(letras / trecho.length));
-  /** @param {string} [capitulos] @returns {string} */
-  const pagina = (capitulos = "\n* 1. Um\n* 2. Dois") => `${ficha({ volumes: 1 })}\n${volume(1, { ChapterList: capitulos })}\n`;
+  /** @param {string} abertura @param {number} letras @param {string} [meio] @returns {string} modelos um dentro do outro, todos com fecho */
+  const aninhar = (abertura, letras, meio = "") => {
+    const vezes = Math.ceil(letras / (abertura.length + 2));
+    return abertura.repeat(vezes) + meio + "}}".repeat(vezes);
+  };
+  const capitulos = "\n* 1. Um\n* 2. Dois\n";
+  /** @param {Dados} [campos] @returns {string} */
+  const pagina = (campos) => `${ficha({ volumes: 1 })}\n${volume(1, { ChapterList: capitulos, ...campos })}\n`;
   /** Uma expressão que volta atrás várias vezes leva de 3 segundos a minutos em cada uma. @type {[string, string][]} */
   const casos = [
     ["um = seguido de muitos espaços", `${pagina()}=${repetir(" ", 2000)}`],
@@ -221,8 +231,12 @@ test("uma página estragada não trava a leitura nem esconde os números", async
     ["linhas vazias", pagina() + repetir("\n", 100000)],
     ["item seguido de muitos espaços", `${pagina()}*${repetir(" ", 200000)}`],
     ["modelos sem fecho", pagina() + repetir("{{Graphic novel list\n", 600000)],
-    ["palavra enorme na lista numerada", pagina(`{{Numbered list|${repetir("start", 150000)}|Dois}}`)],
+    ["palavra enorme na lista numerada", pagina({ ChapterList: `{{Numbered list|${repetir("start", 150000)}|Dois}}` })],
     ["centenas de milhares de itens", pagina() + repetir("*1.\n", 800000)],
+    ["DEF-03: listas uma dentro da outra", pagina({ ChapterList: capitulos + aninhar("{{Numbered list|", 300000) })],
+    ["DEF-03: volumes um dentro do outro", pagina() + aninhar("{{Graphic novel list|", 300000)],
+    ["DEF-03: fichas uma dentro da outra", pagina() + aninhar("{{Infobox animanga/Print|", 400000)],
+    ["DEF-03: datas uma dentro da outra", pagina({ OriginalRelDate: `January 5, 2001 ${aninhar("{{a|2001|1", 600000, "}x")}` })],
   ];
   for (const [nome, texto] of casos) {
     await t.test(nome, () => {
@@ -286,7 +300,7 @@ test("CA-11: os totais seguem a edição e o progresso", async (t) => {
     ["One Piece", obra(undefined, { volumes: "110+", capitulos: "1100+" }), onePiece, [113, "conferido", "americana"], [1202, "conferido"]],
     ["One Piece no volume 114", obra("114", { volumes: "110+" }), onePiece, [116, "conferido", "japonesa"], [1202, "conferido"]],
     ["Kingdom", obra(undefined), kingdom, [81, "conferido", "japonesa"], [897, "conferido"]],
-    ["Kingdom com número antigo e leitura iniciada", obra("5", { volumes: "10" }), kingdom, [81, "conferido", "japonesa"], [897, "conferido"]],
+    ["Kingdom com leitura iniciada", obra("5"), kingdom, [81, "conferido", "japonesa"], [897, "conferido"]],
     ["Tokyo Ghoul:re", obra(undefined), tokyo, [16, "conferido", "americana"], [179, "conferido"]],
     ["Chainsaw Man sem número", obra(undefined), chainsaw, [24, "a revisar", "japonesa"], [232, "a revisar"]],
     ["Chainsaw Man com 24", obra(undefined, { volumes: "24", capitulos: "232" }), chainsaw, [24, "conferido", "japonesa"], [232, "conferido"]],
@@ -432,6 +446,48 @@ test("proteções: progresso, edição em uso e total manual", async (t) => {
   });
 });
 
+test("DEF-01 e DEF-02: com leitura por volume, a edição em uso não muda sozinha", async (t) => {
+  const { climber, kingdom } = publicos;
+  const aberta = fatos({ completa: false, japoneses: 116, americanos: 113 });
+  const adiante = { ...aberta, japoneses: 117, americanos: 114 };
+  const manual = { totaisParaCalculo: { volume: { total: 81, tempoMesmoEscopo: false } } };
+  /** @param {Dados} manga @param {...(Dados | string)} passos consultas às fontes ou novos progressos, em sequência */
+  const seguir = (manga, ...passos) => passos.reduce((/** @type {Dados} */ atual, passo) => typeof passo === "string"
+    ? { ...atual, progresso: { unidade: "volume", valor: passo } } : conferir(atual, passo), manga);
+  /** @type {[string, Dados, unknown[]][]} */
+  const casos = [
+    ["quem passou da americana continua na japonesa", seguir(obra("100", { volumes: "110+" }), aberta, "114", adiante), [117, "conferido", "japonesa"]],
+    ["o mesmo com o número da americana na coleção", seguir(obra("100", { volumes: "113" }), aberta, "114", adiante), [117, "conferido", "japonesa"]],
+    ["o mesmo com a americana em dúvida", seguir(obra("100", { volumes: "113" }), aberta, { ...aberta, americanos: 112 }, "114"), [116, "a revisar", "japonesa"]],
+    ["quem passou da americana, quando a obra termina", seguir(obra("100"), aberta, "114", { ...aberta, completa: true, japoneses: 118, kitsuVolumes: 118 }), [116, "a revisar", "japonesa"]],
+    ["quem passou também da japonesa continua nela", seguir(obra("100"), aberta, "117", aberta, { ...aberta, japoneses: 120, americanos: 118 }), [120, "conferido", "japonesa"]],
+    ["quem lê a japonesa e passa do total continua nela", seguir(obra("16"), { ...aberta, japoneses: 17, americanos: 9 }, "18", { ...aberta, japoneses: 17, americanos: 9 }, { ...aberta, japoneses: 19, americanos: 18 }), [19, "conferido", "japonesa"]],
+    ["a edição continua registrada enquanto vale o número da coleção", seguir(seguir(obra(undefined, { volumes: "20" }), { ...aberta, japoneses: 17, americanos: 9 }), "18", fatos(semFonte), { ...aberta, japoneses: 21, americanos: 20 }), [21, "conferido", "japonesa"]],
+    ["contagem americana que encolhe não leva à japonesa", seguir(obra("113"), aberta, { ...aberta, americanos: 112 }), [113, "a revisar", "americana"]],
+    ["americana que passa a reunir volumes não leva à japonesa", seguir(obra("100"), aberta, { ...aberta, livros: 57 }), [113, "a revisar", "americana"]],
+    ["número igual ao da americana é dela", seguir(obra("5", { volumes: "14" }), kingdom), [14, "conferido", "americana"]],
+    ["e cresce com ela", seguir(obra("5", { volumes: "14" }), kingdom, { ...kingdom, japoneses: 82, americanos: 15 }), [15, "conferido", "americana"]],
+    ["número menor que o da americana pode ser de qualquer uma", seguir(obra("5", { volumes: "10" }), kingdom), [10, "a revisar"]],
+    ["número menor que o de livros também", seguir(obra("5", { volumes: "6" }), { ...climber, completa: false }), [6, "a revisar"]],
+    ["número maior que o de livros é da japonesa", seguir(obra("5", { volumes: "8" }), { ...climber, completa: false }), [17, "conferido", "japonesa"]],
+    ["sem leitura iniciada, vale a regra da edição", seguir(obra(undefined, { volumes: "14" }), kingdom), [81, "conferido", "japonesa"]],
+    ["com total manual, também", seguir(obra("5", { volumes: "14", ...manual }), kingdom), [81, "conferido", "japonesa"]],
+    ["quem passou dos livros conhecidos não vai para a japonesa", seguir(obra("7", { volumes: "7" }), climber, "8", climber), [7, "a revisar"]],
+    ["quem lê a americana não passa a contar livros", seguir(seguir(obra(undefined, { volumes: "7" }), { ...aberta, japoneses: 5, americanos: 4 }), "2", { ...climber, completa: false }), [4, "a revisar", "americana"]],
+    ["e volta a contar livros quando a fonte alcança", seguir(obra("7", { volumes: "7" }), climber, "8", climber, { ...climber, americanos: 17, livros: 8 }), [8, "conferido", "reunida"]],
+  ];
+  for (const [nome, manga, esperado] of casos) await t.test(nome, () => assert.deepEqual(emUso(manga), esperado));
+  await t.test("nem um total manual apaga a edição da leitura", () => {
+    const naJaponesa = seguir(obra("20", { volumes: "100", fonteCadastro: { provedor: "Kitsu" }, ...manual }), { ...aberta, americanos: 70 });
+    const emDuvida = seguir(naJaponesa, { ...aberta, americanos: 100, kitsuVolumes: 90 }, { ...aberta, americanos: 100 });
+    delete emDuvida.totaisParaCalculo;
+    assert.deepEqual(emUso(emDuvida), [116, "conferido", "japonesa"]);
+  });
+  await t.test("na dúvida, a pessoa escolhe entre as duas edições e o número dela", () => {
+    igual(app.opcoesDeTotal(seguir(obra("5", { volumes: "10" }), kingdom), "volume").map((/** @type {Dados} */ { texto }) => texto), ["Usar 14", "Usar 81", "Manter o meu (10)"]);
+  });
+});
+
 test("a escolha da pessoa vale até as fontes mudarem", async (t) => {
   const { chainsaw } = publicos;
   // A Kitsu parou na primeira parte da obra; a Wikipédia conta as duas.
@@ -469,6 +525,46 @@ test("a escolha da pessoa vale até as fontes mudarem", async (t) => {
     const escolhida = conferir(obra(undefined), aberta);
     app.escolherTotal(escolhida, "capitulo", 232);
     assert.deepEqual(emUso(conferir(escolhida, { ...aberta, ultimoCapitulo: 236, kitsuCapitulos: null }), "capitulo"), [236, "conferido"]);
+  });
+  await t.test("DEF-04: a escolha não cresce com outra contagem", () => {
+    const duvida = fatos({ completa: false, japoneses: 20, americanos: 15, ultimoCapitulo: 200, kitsuVolumes: 9, kitsuCapitulos: 90 });
+    const daKitsu = conferir(obra(undefined), duvida);
+    app.escolherTotal(daKitsu, "volume", 9);
+    app.escolherTotal(daKitsu, "capitulo", 90);
+    const depois = conferir(daKitsu, { ...duvida, ultimoCapitulo: 205, kitsuVolumes: 15, kitsuCapitulos: 205 });
+    assert.deepEqual([emUso(depois), emUso(depois, "capitulo")], [[9, "a revisar"], [90, "a revisar"]]);
+    const minha = conferir(obra(undefined, { volumes: "12" }), duvida);
+    app.escolherTotal(minha, "volume", null);
+    assert.deepEqual(emUso(conferir(minha, { ...duvida, americanos: 16, kitsuVolumes: null })), [12, "a revisar"]);
+    const livros = conferir(obra(undefined, { volumes: "6" }), { ...duvida, livros: 8 });
+    app.escolherTotal(livros, "volume", null);
+    assert.deepEqual(emUso(conferir(livros, { ...duvida, livros: 9, kitsuVolumes: 20 })), [6, "a revisar"]);
+  });
+  await t.test("DEF-04: a edição escolhida cresce com os lançamentos dela", () => {
+    const { kingdom } = publicos;
+    const escolhida = conferir(obra(undefined), { ...kingdom, kitsuVolumes: 50 });
+    app.escolherTotal(escolhida, "volume", 14);
+    const maior = { ...kingdom, japoneses: 82, americanos: 15 };
+    assert.deepEqual(emUso(conferir(escolhida, maior)), [15, "conferido", "americana"]);
+    assert.deepEqual(emUso(conferir(conferir(escolhida, maior), { ...maior, kitsuVolumes: 82 })), [15, "conferido", "americana"], "Uma consulta depois, a edição continua a escolhida.");
+  });
+  await t.test("DEF-04: a dúvida nova espera a resposta, mesmo repetindo a consulta", () => {
+    const escolhida = conferir(obra(undefined, { volumes: "12", capitulos: "100" }), fatos({ completa: false, japoneses: 20, americanos: 15, ultimoCapitulo: 200, kitsuVolumes: 9, kitsuCapitulos: 90 }));
+    app.escolherTotal(escolhida, "volume", null);
+    app.escolherTotal(escolhida, "capitulo", null);
+    const concordam = fatos({ completa: false, japoneses: 20, americanos: 16, ultimoCapitulo: 205, kitsuVolumes: 20, kitsuCapitulos: 205 });
+    const depois = conferir(conferir(conferir(escolhida, concordam), concordam), { ...concordam, ultimoCapitulo: 210 });
+    assert.deepEqual([emUso(depois), emUso(depois, "capitulo")], [[12, "a revisar"], [100, "a revisar"]]);
+    igual(app.linhasDasContagens(depois).slice(0, 2), [["Capítulos", "100 lançados até agora, escolhido por você", "a revisar"], ["Volumes", "12 lançados até agora, escolhido por você", "a revisar"]]);
+  });
+  await t.test("quem passa da edição escolhida segue na japonesa, que a pessoa não escolheu", () => {
+    const duvida = fatos({ completa: false, japoneses: 116, americanos: 113, kitsuVolumes: 50 });
+    const escolhida = conferir(obra("100"), duvida);
+    app.escolherTotal(escolhida, "volume", 113);
+    igual(app.contagemEmVigor(escolhida, "volume"), { marca: "conferido", total: 113, edicao: "americana", escolhido: true });
+    escolhida.progresso.valor = "114";
+    igual(app.contagemEmVigor(escolhida, "volume"), { marca: "conferido", total: 116, edicao: "japonesa" });
+    igual(conferir(escolhida, duvida).conferencia.volumes, { marca: "a revisar", total: 116, edicao: "japonesa" });
   });
   await t.test("manter o total em uso conserva a edição", () => {
     const aberta = fatos({ completa: false, japoneses: 116, americanos: 113 });
@@ -840,6 +936,8 @@ function simularConferidor({ mangas, autorizada = false, cheio = false, aoPedir 
   let gravacoes = 0;
   /** @type {string[]} */
   const travas = [];
+  /** @type {Map<string, () => void>} */
+  const daJanela = new Map();
   const { fetch } = ambiente;
   Object.assign(ambiente, {
     fetch: async (/** @type {URL} */ url, /** @type {Dados} */ opcoes) => {
@@ -849,6 +947,7 @@ function simularConferidor({ mangas, autorizada = false, cheio = false, aoPedir 
       return fetch(url, opcoes);
     },
     document: { querySelector: pagina, createElement: elemento, activeElement: null },
+    addEventListener: (/** @type {string} */ tipo, /** @type {() => void} */ acao) => { daJanela.set(tipo, acao); },
     navigator: { locks: { request: (/** @type {string} */ nome, /** @type {unknown} */ _, /** @type {() => Promise<void>} */ acao) => { travas.push(nome); return acao(); } } },
     localStorage: {
       getItem: (/** @type {string} */ chave) => guardado.get(chave) ?? null,
@@ -869,6 +968,8 @@ function simularConferidor({ mangas, autorizada = false, cheio = false, aoPedir 
     salvas: () => JSON.parse(guardado.get("colecao") ?? "").mangas,
     conferidas: () => JSON.parse(guardado.get("colecao") ?? "").mangas.filter((/** @type {Dados} */ manga) => manga.conferencia).length,
     autorizacao: () => JSON.parse(guardado.get("conferencia") ?? "null"),
+    /** O que outra aba grava ou apaga vale para todas, e o navegador avisa as demais. @param {string} [apagada] */
+    mudarEmOutraAba: (apagada = "") => { guardado.delete(apagada); daJanela.get("storage")?.(); },
     /** @param {Dados[]} novas */
     trocarColecao: (novas) => { guardado.set("colecao", JSON.stringify({ versao: 2, arquivo: "", mangas: novas })); ambiente.catalogo = novas; },
     mensagem: () => pagina("#progresso-contagens").textContent,
@@ -982,6 +1083,24 @@ test("CA-12: falhas param a conferência sem perder o que já foi gravado", asyn
     simulado.conferidor.continuar();
     await simulado.terminar();
     assert.equal(simulado.pedidos.length, 2, "Desligada, não volta sozinha.");
+  });
+  await t.test("DEF-05: desligar em outra aba também interrompe o lote na hora", async () => {
+    const simulado = simularConferidor({ mangas: obrasDeEnsaio(5), autorizada: true, aoPedir: (numero) => { if (numero === 3) simulado.mudarEmOutraAba("conferencia"); } });
+    simulado.conferidor.continuar();
+    await simulado.terminar();
+    assert.equal(simulado.pedidos.length, 2, "Nenhum título sai depois de desligar.");
+    assert.equal(simulado.conferidas(), 0);
+    assert.match(simulado.mensagem(), /automática desligada/);
+    simulado.mudarEmOutraAba();
+    simulado.conferidor.continuar();
+    await simulado.terminar();
+    assert.equal(simulado.pedidos.length, 2, "Desligada, não volta sozinha.");
+  });
+  await t.test("outras mudanças em outra aba não interrompem o lote", async () => {
+    const simulado = simularConferidor({ mangas: obrasDeEnsaio(5), autorizada: true, aoPedir: (numero) => { if (numero === 3) simulado.mudarEmOutraAba(); } });
+    simulado.conferidor.continuar();
+    await simulado.terminar();
+    assert.equal(simulado.conferidas(), 5);
   });
   await t.test("armazenamento cheio mantém a coleção e não insiste", async () => {
     const mangas = obrasDeEnsaio(2);

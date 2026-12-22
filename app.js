@@ -1314,6 +1314,10 @@ function configurarConferencia() {
     dialogo.showModal();
   });
   fechar.addEventListener("click", () => dialogo.close());
+  // O navegador avisa aqui o que outra aba gravou. Desligar lá interrompe também o lote desta.
+  addEventListener("storage", () => {
+    if (lote && !lerAutorizacao()) lote.abort();
+  });
   desligar.addEventListener("click", () => {
     clearTimeout(retomada);
     try {

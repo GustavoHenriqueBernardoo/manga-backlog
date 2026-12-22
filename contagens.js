@@ -26,7 +26,7 @@
  * @property {Marca} marca
  * @property {number | null} total total aplicado; nulo mantém o da coleção
  * @property {Edicao} [edicao] só nos volumes
- * @property {boolean} [escolhido] a pessoa decidiu depois de ver os números
+ * @property {boolean} [escolhido] a pessoa decidiu depois de ver os números; vale também para o que esse total cresceu desde então
  */
 
 /** @typedef {{consultadaEm: string, contagens: Contagens, volumes: Resultado, capitulos: Resultado}} Conferencia */
@@ -74,23 +74,36 @@ function limparWikitexto(texto) {
   return retirarTrechos(comReferencias, /<ref[\s\S]*$/i, /<\/ref>/i).replaceAll("{{!}}", "|");
 }
 
-/** @param {string} texto @param {string} nome expressão com o nome do modelo @returns {string[]} conteúdo de cada {{nome …}}, na ordem da página */
+/**
+ * Um modelo procurado dentro de outro igual é lido à parte e fica como "{{}}" no de fora; assim, cada trecho é lido uma vez só.
+ * @param {string} texto @param {string} nome expressão com o nome do modelo @returns {string[]} conteúdo de cada {{nome …}}, na ordem da página
+ */
 function lerModelos(texto, nome) {
   // Uma chave a mais, como em "{{{nome", não impede a Wikipédia de reconhecer o modelo.
-  const comNome = new RegExp(`^\\{?\\s*${nome}\\s*(?:[|}\\n]|$)`, "i");
-  /** @type {number[]} */
+  const procurado = new RegExp(`\\{?\\s*${nome}\\s*(?=[|}\\n])`, "iy");
+  /** Para cada modelo ainda aberto, se é um dos procurados. @type {boolean[]} */
   const abertos = [];
+  /** Os procurados ainda abertos, do mais de fora ao mais de dentro. @type {{inicio: number, desde: number, conteudo: string}[]} */
+  const emLeitura = [];
   /** @type {{inicio: number, conteudo: string}[]} */
   const encontrados = [];
   for (const { 0: chaves, index } of texto.matchAll(/\{\{|\}\}/g)) {
     if (chaves === "{{") {
-      abertos.push(index + 2);
+      procurado.lastIndex = index + 2;
+      const serve = procurado.test(texto);
+      abertos.push(serve);
+      if (!serve) continue;
+      const deFora = emLeitura.at(-1);
+      if (deFora) deFora.conteudo += texto.slice(deFora.desde, index + 2);
+      emLeitura.push({ inicio: index, desde: index + 2, conteudo: "" });
       continue;
     }
-    const inicio = abertos.pop();
-    if (inicio === undefined) continue;
-    const conteudo = texto.slice(inicio, index);
-    if (comNome.test(conteudo)) encontrados.push({ inicio, conteudo });
+    const modelo = abertos.pop() ? emLeitura.pop() : undefined;
+    if (!modelo) continue;
+    modelo.conteudo += texto.slice(modelo.desde, index);
+    encontrados.push(modelo);
+    const deFora = emLeitura.at(-1);
+    if (deFora) deFora.desde = index;
   }
   return encontrados.sort((a, b) => a.inicio - b.inicio).map(({ conteudo }) => conteudo);
 }
@@ -129,7 +142,7 @@ function primeiraData(texto = "") {
     if (numero) datas.push(`${ano}-${String(numero).padStart(2, "0")}-${dia.padStart(2, "0")}`);
     return "";
   };
-  texto.replace(/\{\{[^{|}]*\|\s*(\d{4})\s*\|\s*(\d{1,2})(?:\s*\|\s*(\d{1,2}))?[^}]*\}\}/g, (_, ano, mes, dia) => anotar(ano, mes, dia))
+  texto.replace(/\{\{[^{|}]*\|\s*(\d{4})\s*\|\s*(\d{1,2})(?:\s*\|\s*(\d{1,2}))?[^}]{0,200}\}\}/g, (_, ano, mes, dia) => anotar(ano, mes, dia))
     .replace(/(\d{4})-(\d{2})-(\d{2})/g, (_, ano, mes, dia) => anotar(ano, mes, dia))
     .replace(/([A-Z][a-z]+)\.? (\d{1,2}), (\d{4})/g, (_, mes, dia, ano) => anotar(ano, mes, dia))
     .replace(/(\d{1,2}) ([A-Z][a-z]+) (\d{4})/g, (_, dia, mes, ano) => anotar(ano, mes, dia))
@@ -301,25 +314,58 @@ function campoDaUnidade(unidade) {
   return unidade === "volume" ? "volumes" : "capitulos";
 }
 
+/** @param {ObraConferida} obra @param {Unidade} unidade @returns {number} progresso na unidade; zero quando a leitura é contada na outra */
+function lidoNaUnidade({ progresso }, unidade) {
+  return progresso?.unidade === unidade ? Number(progresso.valor) : 0;
+}
+
 /**
- * O que já vale na unidade antes de uma decisão nova.
+ * Resultado que serve ao progresso atual, que pode ter avançado depois da consulta.
+ * @param {ObraConferida} obra @param {Unidade} unidade @returns {Resultado | null} nulo sem conferência
+ */
+function contagemEmVigor(obra, unidade) {
+  const campo = campoDaUnidade(unidade);
+  const resultado = obra.conferencia?.[campo];
+  if (!obra.conferencia || !resultado) return null;
+  const { marca, edicao } = resultado;
+  const total = resultado.total ?? inteiroPositivo(obra[campo]);
+  const lido = lidoNaUnidade(obra, unidade);
+  if (total === null || total >= lido) return resultado;
+  // A numeração é a mesma: quem passou da edição americana segue na japonesa.
+  const { japoneses } = obra.conferencia.contagens;
+  if (edicao === "americana" && japoneses !== null && japoneses >= lido) return { marca, total: japoneses, edicao: "japonesa" };
+  // Sem total próprio, só a marca "conferido" fala do número da coleção.
+  return { marca: resultado.total === null && marca !== "conferido" ? marca : "a revisar", total: null };
+}
+
+/**
+ * O que está em uso na unidade com o progresso atual, base de cada decisão nova.
  * @param {ObraConferida} obra @param {Unidade} unidade
  */
 function usoDoTotal(obra, unidade) {
   const campo = campoDaUnidade(unidade);
-  const anterior = obra.conferencia?.[campo];
+  const emVigor = contagemEmVigor(obra, unidade);
   const meu = inteiroPositivo(obra[campo]);
-  const lido = obra.progresso?.unidade === unidade ? Number(obra.progresso.valor) : 0;
+  const lido = lidoNaUnidade(obra, unidade);
+  // Um total menor que o progresso não está em uso.
+  const emUso = [emVigor?.total, meu].find((total) => total && total >= lido) ?? null;
+  // Quem passou do total continua na mesma edição, e a japonesa continua a numeração da americana.
+  const gravada = obra.conferencia?.[campo].edicao;
+  const edicao = emVigor?.edicao ?? (gravada === "americana" ? "japonesa" : gravada);
+  const lendo = unidade === "volume" && lido > 0 && !obra.totaisParaCalculo?.volume;
   return {
-    anterior,
-    meu,
-    lido,
+    emVigor, meu, lido, emUso, edicao,
     /** O número que veio da Kitsu não confirma a própria Kitsu. */
     conta: obra.fonteCadastro?.provedor === "Kitsu" ? null : meu,
-    /** Um total menor que o progresso não está em uso. */
-    emUso: [anterior?.total, meu].find((total) => total && total >= lido) ?? null,
-    /** Não muda sozinho o que a pessoa escolheu nem a edição que ela está lendo por volume, salvo com total manual. */
-    protegido: !!anterior?.escolhido || (unidade === "volume" && lido > 0 && !obra.totaisParaCalculo?.volume),
+    /** Com leitura por volume iniciada, a edição não muda sozinha, salvo com total manual. */
+    lendo,
+    /** Também não muda sozinho o total que a pessoa escolheu. */
+    protegido: lendo || !!emVigor?.escolhido,
+    /**
+     * O total em uso acompanha os lançamentos; o escolhido, só os da contagem que já o informava.
+     * @param {"japoneses" | "americanos" | "livros" | "ultimoCapitulo"} contagem
+     */
+    cresceCom: (contagem) => !emVigor?.escolhido || obra.conferencia?.contagens[contagem] === emUso,
   };
 }
 
@@ -329,17 +375,19 @@ function usoDoTotal(obra, unidade) {
  * @param {ReturnType<typeof usoDoTotal>} uso @param {Marca} marca @param {number | null} alvo
  * @param {Edicao} [edicao] a do alvo @param {boolean} [podeCrescer] @returns {Resultado}
  */
-function aplicarTotal({ anterior, meu, lido, emUso, protegido }, marca, alvo, edicao, podeCrescer = false) {
+function aplicarTotal({ emVigor, meu, lido, emUso, edicao: daLeitura, protegido }, marca, alvo, edicao, podeCrescer = false) {
   /** @param {number | null} total */
   const cabe = (total) => total !== null && total >= lido;
   const troca = !protegido || emUso === null || emUso === alvo || (podeCrescer && alvo !== null && alvo > emUso);
   const aplica = marca === "conferido" && cabe(alvo) && troca;
   const total = aplica ? alvo : (protegido ? [emUso, alvo] : [meu, alvo, emUso]).find(cabe) ?? null;
-  const edicaoDoTotal = total === alvo ? edicao : total === (anterior?.total ?? meu) ? anterior?.edicao : undefined;
+  // Durante a leitura, a edição fica registrada para a próxima consulta, qualquer que seja o total em uso.
+  const edicaoDoTotal = total !== null && total === alvo ? edicao : lido > 0 || total === emUso ? daLeitura : undefined;
   return {
     marca: marca === "conferido" && !aplica ? "a revisar" : marca,
     total: total === meu ? null : total,
-    ...(total !== null && edicaoDoTotal && { edicao: edicaoDoTotal }),
+    ...(edicaoDoTotal && { edicao: edicaoDoTotal }),
+    ...(emVigor?.escolhido && { escolhido: true }),
   };
 }
 
@@ -348,12 +396,11 @@ function decidirVolumes(obra, contagens) {
   const { completa, japoneses, americanos, livros, kitsuVolumes: kitsu } = contagens;
   const uso = usoDoTotal(obra, "volume");
   const { meu, conta, lido, emUso } = uso;
-  const edicaoEmUso = uso.anterior?.edicao;
   const daWikipedia = [japoneses, americanos];
 
   // Sem notícia da edição em uso nesta consulta, o total não muda.
   const porEdicao = { japonesa: japoneses, americana: completa ? japoneses : americanos, reunida: livros };
-  if (edicaoEmUso && porEdicao[edicaoEmUso] === null && emUso !== null) {
+  if (uso.edicao && porEdicao[uso.edicao] === null && emUso !== null) {
     return aplicarTotal({ ...uso, protegido: true }, "não conferido", null);
   }
   if (japoneses === null) {
@@ -363,9 +410,11 @@ function decidirVolumes(obra, contagens) {
   }
 
   // Quem conta os livros da edição que reúne volumes continua nela, e o total cresce com os lançamentos.
-  if (livros !== null && livros >= lido && (meu === livros || edicaoEmUso === "reunida")) {
-    return aplicarTotal(uso, "conferido", livros, "reunida", true);
+  if (livros !== null && livros >= lido && (meu === livros || uso.edicao === "reunida")) {
+    return aplicarTotal(uso, "conferido", livros, "reunida", uso.edicao === "reunida" && uso.cresceCom("livros"));
   }
+  // O progresso pode ter chegado a um livro que a fonte ainda não tem. Quem decide se a edição mudou é a pessoa.
+  if (uso.lendo && uso.edicao === "reunida") return aplicarTotal(uso, "a revisar", null);
 
   if (completa) {
     const edicao = americanos === japoneses && livros === null ? "americana" : "japonesa";
@@ -376,12 +425,16 @@ function decidirVolumes(obra, contagens) {
 
   // Em andamento: a americana serve se tiver a mesma divisão, dois terços dos volumes e couber no progresso.
   const lancados = livros === null ? americanos ?? 0 : 0;
-  // Com leitura por volume iniciada, a edição em uso não muda; um total acima da americana só pode ser da japonesa.
-  const edicaoFixa = lido > 0 ? edicaoEmUso ?? (emUso !== null && emUso > lancados ? "japonesa" : undefined) : undefined;
   const cabeAmericana = lancados > 0 && lancados >= lido;
-  const edicao = cabeAmericana && (edicaoFixa ? edicaoFixa === "americana" : lancados * 3 >= japoneses * 2) ? "americana" : "japonesa";
+  // A edição em leitura ou escolhida não muda. Sem registro dela, o número em uso a indica: igual ao da americana, é dela; maior que o que
+  // saiu nos EUA, é da japonesa; menor, pode ser uma contagem antiga de qualquer uma, e só a pessoa pode levar a leitura para a japonesa.
+  const peloNumero = emUso !== null && emUso > (livros ?? lancados) ? "japonesa" : uso.protegido && emUso === lancados ? "americana" : undefined;
+  const mantida = lido > 0 || uso.protegido ? uso.edicao ?? peloNumero : undefined;
+  const edicao = cabeAmericana && (mantida ? mantida === "americana" : lancados * 3 >= japoneses * 2) ? "americana" : "japonesa";
+  const mudaEdicao = uso.lendo && emUso !== null && emUso !== japoneses && edicao === "japonesa" && mantida !== "japonesa";
   const kitsuDiscorda = kitsu !== null && !daWikipedia.includes(kitsu) && !(conta !== null && daWikipedia.includes(conta));
-  return aplicarTotal(uso, kitsuDiscorda ? "a revisar" : "conferido", edicao === "americana" ? lancados : japoneses, edicao, true);
+  const [alvo, cresce] = edicao === "americana" ? [lancados, uso.cresceCom("americanos")] : [japoneses, uso.cresceCom("japoneses")];
+  return aplicarTotal(uso, kitsuDiscorda || mudaEdicao ? "a revisar" : "conferido", alvo, edicao, cresce);
 }
 
 /** @param {ObraConferida} obra @param {Contagens} contagens @returns {Resultado} */
@@ -394,7 +447,7 @@ function decidirCapitulos(obra, contagens) {
   if (ultimo !== null) {
     const bastaWikipedia = !completa && kitsu === null;
     if (bastaWikipedia || capitulosProximos(kitsu, ultimo) || capitulosProximos(conta, ultimo)) {
-      return aplicarTotal(uso, "conferido", ultimo, undefined, !completa);
+      return aplicarTotal(uso, "conferido", ultimo, undefined, !completa && uso.cresceCom("ultimoCapitulo"));
     }
     if (completa && minhaComKitsu) return aplicarTotal(uso, "conferido", meu);
     return aplicarTotal(uso, kitsu === null && conta === null ? "não conferido" : "a revisar", ultimo);
@@ -421,32 +474,13 @@ function conferirObra(obra, contagens, consultadaEm) {
   const antes = obra.conferencia?.contagens;
   /** @param {Unidade} unidade @returns {Resultado} */
   const decidir = (unidade) => {
-    const { anterior, meu, lido } = usoDoTotal(obra, unidade);
-    const escolhaVale = antes && anterior?.escolhido && (anterior.total ?? meu ?? 0) >= lido
+    const { emVigor, meu, lido } = usoDoTotal(obra, unidade);
+    const escolhaVale = antes && emVigor?.escolhido && (emVigor.total ?? meu ?? 0) >= lido
       && numerosDaPergunta(antes, unidade) === numerosDaPergunta(contagens, unidade);
-    if (escolhaVale) return anterior;
+    if (escolhaVale) return emVigor;
     return unidade === "volume" ? decidirVolumes(obra, contagens) : decidirCapitulos(obra, contagens);
   };
   return { consultadaEm, contagens, volumes: decidir("volume"), capitulos: decidir("capitulo") };
-}
-
-/**
- * Resultado que serve ao progresso atual, que pode ter avançado depois da consulta.
- * @param {ObraConferida} obra @param {Unidade} unidade @returns {Resultado | null} nulo sem conferência
- */
-function contagemEmVigor(obra, unidade) {
-  const resultado = obra.conferencia?.[campoDaUnidade(unidade)];
-  if (!obra.conferencia || !resultado) return null;
-  const { meu, lido } = usoDoTotal(obra, unidade);
-  // Sem total próprio, a marca "conferido" fala do número da coleção.
-  const total = resultado.total ?? (resultado.marca === "conferido" ? meu : null);
-  if (total === null || total >= lido) return resultado;
-  // A numeração é a mesma: quem passou da edição americana segue na japonesa.
-  const { japoneses } = obra.conferencia.contagens;
-  if (resultado.edicao === "americana" && japoneses !== null && japoneses >= lido) {
-    return { ...resultado, total: japoneses, edicao: "japonesa" };
-  }
-  return { marca: "a revisar", total: null };
 }
 
 /** @param {ObraConferida} obra @param {Unidade} unidade @returns {Marca | ""} vazia sem conferência ou com outro total definido pela pessoa */
