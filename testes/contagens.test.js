@@ -160,6 +160,9 @@ test("conta volumes lançados e separa a edição que reúne volumes", async (t)
     ["em obra completa, a lista precisa ser igual", contar(ficha({ volumes: 3, last: "2004" }), [volumes(4)]), { japoneses: 3 }],
     ["lista atrasada não serve", contar(ficha({ volumes: 8 }), [volumes(5, () => ({ LicensedRelDate: "May 1, 2012" }))]), { japoneses: 8, americanos: null }],
     ["numeração que recomeça é de outra obra", contar(ficha({ volumes: 3, last: "2004" }), [`${volumes(3)}\n${volumes(2)}`]), { japoneses: 3 }],
+    ["referência sem conteúdo não engole o campo seguinte",
+      contar(ficha({ volumes: 2, last: "2004" }), [volumes(2, (n) => ({ OriginalRelDate: `May 1, ${2000 + n}<ref name="a"/>`, LicensedRelDate: `May 1, ${2010 + n}<ref>{{cite web|date=June 1, 2030}}</ref>` }))]),
+      { japoneses: 2, americanos: 2 }],
     ["partes de uma lista dividida se somam", contar(ficha({ volumes: 4, last: "2004" }), [volume(3) + volume(4), volumes(2)]), { japoneses: 4 }],
     ["lista com uma data só, sem a do Japão à parte", contar(ficha({ volumes: 2, last: "2004" }), [volumes(2, () => ({ OriginalRelDate: "", RelDate: "May 2003", LicensedRelDate: "May 2012" }))]),
       { japoneses: 2, americanos: 2 }],
@@ -176,6 +179,11 @@ test("conta volumes lançados e separa a edição que reúne volumes", async (t)
       conferir(obra(undefined), obtido);
     });
   }
+  await t.test("chaves fora do lugar não escondem volumes nem mudam a ordem", () => {
+    const semFecho = `${volumes(3).replace("}}\n{{Graphic", "\n{{Graphic")}\n}}`;
+    const comChaveAMais = volumes(3).replace("\n{{Graphic", "\n{{{Graphic");
+    for (const texto of [semFecho, comChaveAMais]) igual(app.lerVolumes(texto).map((/** @type {Dados} */ { numero }) => numero), [1, 2, 3]);
+  });
 });
 
 test("lê o último capítulo e descarta os números que não servem", async (t) => {
@@ -195,6 +203,36 @@ test("lê o último capítulo e descarta os números que não servem", async (t)
     ["capítulos sem número", contar(ficha({ volumes: 3, last: "2004" }), [volumes(3, capitulos(() => "* \"Fim\""))]), null],
   ];
   for (const [nome, obtido, ultimo] of casos) await t.test(nome, () => assert.equal(obtido.ultimoCapitulo, ultimo));
+});
+
+test("uma página estragada não trava a leitura nem esconde os números", async (t) => {
+  /** @param {string} trecho @param {number} letras @returns {string} */
+  const repetir = (trecho, letras) => trecho.repeat(Math.ceil(letras / trecho.length));
+  /** @param {string} [capitulos] @returns {string} */
+  const pagina = (capitulos = "\n* 1. Um\n* 2. Dois") => `${ficha({ volumes: 1 })}\n${volume(1, { ChapterList: capitulos })}\n`;
+  /** Uma expressão que volta atrás várias vezes leva de 3 segundos a minutos em cada uma. @type {[string, string][]} */
+  const casos = [
+    ["um = seguido de muitos espaços", `${pagina()}=${repetir(" ", 2000)}`],
+    ["linha só de =", pagina() + repetir("=", 80000)],
+    ["referências sem fecho", pagina() + repetir("<ref", 100000)],
+    ["comentários sem fecho", pagina() + repetir("<!--", 160000)],
+    ["nomes de listas sem fim", pagina() + repetir("List of ", 400000)],
+    ["nomes de listas sem fecho", pagina() + repetir("List of a chapters (", 16000)],
+    ["linhas vazias", pagina() + repetir("\n", 100000)],
+    ["item seguido de muitos espaços", `${pagina()}*${repetir(" ", 200000)}`],
+    ["modelos sem fecho", pagina() + repetir("{{Graphic novel list\n", 600000)],
+    ["palavra enorme na lista numerada", pagina(`{{Numbered list|${repetir("start", 150000)}|Dois}}`)],
+    ["centenas de milhares de itens", pagina() + repetir("*1.\n", 800000)],
+  ];
+  for (const [nome, texto] of casos) {
+    await t.test(nome, () => {
+      const inicio = performance.now();
+      const { japoneses, ultimoCapitulo } = contar(texto, [app.recortarLista(texto, "")]);
+      app.lerListasDivididas(texto);
+      assert.deepEqual([japoneses, ultimoCapitulo], [1, 2]);
+      assert.ok(performance.now() - inicio < 1500, "A leitura passou de 1,5 segundo.");
+    });
+  }
 });
 
 const semFonte = { completa: null, japoneses: null, americanos: null, livros: null, ultimoCapitulo: null, kitsuVolumes: null, kitsuCapitulos: null };
@@ -287,6 +325,10 @@ test("marca os volumes conforme as contagens que concordam", async (t) => {
     ["só a Wikipédia e a minha veio da Kitsu", obra(undefined, { volumes: "18", ...daKitsu }), completa, [18, "não conferido"]],
     ["só a Kitsu", obra(undefined), fatos({ ...semFonte, kitsuVolumes: 19 }), [19, "não conferido"]],
     ["sem a ficha, a minha igual à da Kitsu não basta", obra(undefined, { volumes: "19" }), fatos({ ...semFonte, kitsuVolumes: 19 }), [19, "não conferido"]],
+    ["ficha sem o número: a minha igual à da Kitsu basta em obra completa", obra(undefined, { volumes: "19" }), fatos({ kitsuVolumes: 19 }), [19, "conferido"]],
+    ["ficha sem o número: a minha discorda da Kitsu", obra(undefined, { volumes: "18" }), fatos({ kitsuVolumes: 19 }), [18, "a revisar"]],
+    ["ficha sem o número e a minha veio da Kitsu", obra(undefined, { volumes: "19", ...daKitsu }), fatos({ kitsuVolumes: 19 }), [19, "não conferido"]],
+    ["ficha sem o número, em andamento", obra(undefined, { volumes: "19" }), fatos({ completa: false, kitsuVolumes: 19 }), [19, "não conferido"]],
     ["nenhuma fonte", obra(undefined, { volumes: "18" }), fatos(semFonte), [18, "não conferido"]],
     ["nenhum número", obra(undefined), fatos(semFonte), [null, "não conferido"]],
     ["em andamento, basta a Wikipédia", obra(undefined, { volumes: "9" }), aberta, [15, "conferido", "americana"]],

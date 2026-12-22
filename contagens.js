@@ -50,27 +50,49 @@
 
 const modelosDeListaNumerada = "(?:numbered list|ordered list|#invoke:list\\s*\\|\\s*ordered)";
 
-/** @param {string} texto @returns {string} sem comentários e referências, que repetem datas e números */
-function limparWikitexto(texto) {
-  return texto.replace(/<!--[\s\S]*?-->/g, "").replace(/<ref[^>]*\/>/gi, "").replace(/<ref[\s\S]*?<\/ref>/gi, "")
-    .replaceAll("{{!}}", "|");
+// Qualquer pessoa edita a Wikipédia, e o app lê as páginas sozinho. Por isso a leitura passa pelo texto uma vez só:
+// uma expressão que volta atrás várias vezes travaria a tela numa página estragada.
+
+/** @param {number[]} numeros @returns {number} o maior, ou zero; Math.max falha com listas enormes */
+function maiorNumero(numeros) {
+  return numeros.reduce((maior, numero) => Math.max(maior, numero), 0);
 }
 
-/** @param {string} texto @param {string} nome expressão com o nome do modelo @returns {string[]} conteúdo de cada {{nome …}} */
+/**
+ * @param {string} texto @param {RegExp} abertura do começo do trecho até o fim do texto @param {string | RegExp} fecho
+ * @returns {string} sem os trechos entre a abertura e o fecho
+ */
+function retirarTrechos(texto, abertura, fecho) {
+  const partes = texto.split(fecho);
+  return partes.map((parte, indice) => indice < partes.length - 1 ? parte.replace(abertura, "") : parte).join("");
+}
+
+/** @param {string} texto @returns {string} sem comentários e referências, que repetem datas e números */
+function limparWikitexto(texto) {
+  const comReferencias = retirarTrechos(texto, /<!--[\s\S]*$/, "-->")
+    .replace(/<ref[^>]*(?:>|$)/gi, (marca) => marca.endsWith("/>") ? "" : marca);
+  return retirarTrechos(comReferencias, /<ref[\s\S]*$/i, /<\/ref>/i).replaceAll("{{!}}", "|");
+}
+
+/** @param {string} texto @param {string} nome expressão com o nome do modelo @returns {string[]} conteúdo de cada {{nome …}}, na ordem da página */
 function lerModelos(texto, nome) {
+  // Uma chave a mais, como em "{{{nome", não impede a Wikipédia de reconhecer o modelo.
+  const comNome = new RegExp(`^\\{?\\s*${nome}\\s*(?:[|}\\n]|$)`, "i");
+  /** @type {number[]} */
+  const abertos = [];
+  /** @type {{inicio: number, conteudo: string}[]} */
   const encontrados = [];
-  for (const { index } of texto.matchAll(new RegExp(`\\{\\{\\s*${nome}\\s*(?=[|}\\n])`, "gi"))) {
-    const chaves = /\{\{|\}\}/g;
-    chaves.lastIndex = index;
-    let nivel = 0;
-    for (let achado = chaves.exec(texto); achado; achado = chaves.exec(texto)) {
-      nivel += achado[0] === "{{" ? 1 : -1;
-      if (nivel) continue;
-      encontrados.push(texto.slice(index + 2, achado.index));
-      break;
+  for (const { 0: chaves, index } of texto.matchAll(/\{\{|\}\}/g)) {
+    if (chaves === "{{") {
+      abertos.push(index + 2);
+      continue;
     }
+    const inicio = abertos.pop();
+    if (inicio === undefined) continue;
+    const conteudo = texto.slice(inicio, index);
+    if (comNome.test(conteudo)) encontrados.push({ inicio, conteudo });
   }
-  return encontrados;
+  return encontrados.sort((a, b) => a.inicio - b.inicio).map(({ conteudo }) => conteudo);
 }
 
 /** @param {string} modelo @returns {string[]} partes separadas por "|", sem dividir modelos e links internos */
@@ -150,15 +172,22 @@ function lerEnderecoDaLista(ficha) {
 
 /** @param {string} texto @param {string} secao @returns {string} a seção até o próximo título do mesmo nível; vazio se ela não existir */
 function recortarSecao(texto, secao) {
-  const titulos = [...texto.matchAll(/^(=+)\s*(.*?)\s*\1\s*$/gm)];
+  /** @type {{chave: string, nivel: number, fim: number}[]} */
+  const titulos = [];
+  for (const { 0: linha, index } of texto.matchAll(/^=.*$/gm)) {
+    const titulo = linha.trimEnd();
+    let nivel = 0;
+    while (nivel * 2 + 2 < titulo.length && titulo[nivel] === "=" && titulo[titulo.length - 1 - nivel] === "=") nivel += 1;
+    if (nivel) titulos.push({ chave: chaveDoTitulo(titulo.slice(nivel, -nivel)), nivel, fim: index + linha.length });
+  }
   /** @param {string} nome */
-  const comNome = (nome) => titulos.filter((achado) => nome && chaveDoTitulo(achado[2]) === chaveDoTitulo(nome));
+  const comNome = (nome) => titulos.filter(({ chave }) => nome && chave === chaveDoTitulo(nome));
   // Títulos repetidos recebem um número no endereço: "Ensaio_2" é a segunda seção chamada "Ensaio".
   const [, nome, vez] = /^(.+)[ _](\d+)$/.exec(secao) ?? ["", "", "1"];
   const titulo = comNome(secao)[0] ?? comNome(nome)[Number(vez) - 1];
   if (!titulo) return "";
-  const resto = texto.slice(titulo.index + titulo[0].length);
-  const fim = resto.search(new RegExp(`^={1,${titulo[1].length}}[^=]`, "m"));
+  const resto = texto.slice(titulo.fim);
+  const fim = resto.search(new RegExp(`^={1,${titulo.nivel}}[^=]`, "m"));
   return fim < 0 ? resto : resto.slice(0, fim);
 }
 
@@ -172,23 +201,25 @@ function recortarLista(texto, secao) {
 
 /** @param {string} texto @returns {string[]} páginas em que uma lista longa foi dividida, como "List of … chapters (1–187)" */
 function lerListasDivididas(texto) {
-  const nomes = limparWikitexto(texto).replaceAll("''", "").matchAll(/\bList of [^\]|{}#\n]*(?:chapters|volumes) \([^\]|{}#\n]*\)/g);
+  const nomes = limparWikitexto(texto).replaceAll("''", "").matchAll(/\bList of [^\]|{}#\n]{0,200}(?:chapters|volumes) \([^\]|{}#\n]{0,60}\)/g);
   return [...new Set([...nomes].map((achado) => achado[0]))];
 }
 
 /** @param {string} texto @param {number} [limite] ignora números maiores, como anos soltos na página @returns {number} 0 sem capítulos numerados */
 function maiorCapitulo(texto, limite = 9999) {
-  const numeros = [0];
+  /** @type {number[]} */
+  const numeros = [];
   for (const modelo of lerModelos(texto, modelosDeListaNumerada)) {
     const partes = dividirModelo(modelo).slice(1);
     const inicio = Number(/^\s*start\s*=\s*(\d+)/i.exec(partes.find((parte) => /^\s*start\s*=/i.test(parte)) ?? "")?.[1] ?? 1);
-    const itens = partes.filter((parte) => parte.trim() && !/^\s*(?:ordered|[\w-]*(?:start|type|style)[\w-]*\s*=.*)\s*$/is.test(parte));
+    const itens = partes.filter((parte) => parte.trim() && !/^\s*ordered\s*$/i.test(parte)
+      && !/start|type|style/i.test(/^\s*([\w-]+)\s*=/.exec(parte)?.[1] ?? ""));
     numeros.push(inicio + itens.length - 1);
   }
   // "* 675. …", "*107. …", "*Round 1494: …", "* Chapters 97–102" e "*Mission: 128–137".
-  const linhas = texto.matchAll(/^\s*[*:#|]+\s*'{0,3}(?:#|\p{L}+[.:]?)?\s*(\d{1,4})(?:\s*[-–]\s*(\d{1,4})(?!\d)|\s*[.:)])/gimu);
+  const linhas = texto.matchAll(/^[ \t]*[*:#|]+\s*(?:'{1,3}\s*)?(?:(?:#|\p{L}+[.:]?)\s*)?(\d{1,4})(?:\s*[-–]\s*(\d{1,4})(?!\d)|\s*[.:)])/gimu);
   for (const linha of linhas) numeros.push(Number(linha[2] ?? linha[1]));
-  return Math.max(...numeros.filter((numero) => numero <= limite));
+  return maiorNumero(numeros.filter((numero) => numero <= limite));
 }
 
 /** @param {string} texto @returns {VolumeDaWiki[]} volumes em ordem; para quando a numeração recomeça, pois ali começa outra obra */
@@ -205,7 +236,7 @@ function lerVolumes(texto) {
       japao: primeiraData(campos.originalreldate || campos.reldate),
       eua: primeiraData(campos.licensedreldate),
       isbn: (campos.licensedisbn ?? "").replace(/[^\dX]/gi, "").slice(0, 13),
-      capitulo: Math.max(0, ...Object.entries(campos).filter(([nome]) => nome.startsWith("chapterlist")).map(([, lista]) => maiorCapitulo(lista))),
+      capitulo: maiorNumero(Object.entries(campos).filter(([nome]) => nome.startsWith("chapterlist")).map(([, lista]) => maiorCapitulo(lista))),
     });
   }
   return volumes;
@@ -244,7 +275,7 @@ function contarNaWikipedia(pagina, ficha, listas, kitsu, hoje) {
 
   let ultimoCapitulo = 0;
   if (listaVale) {
-    ultimoCapitulo = Math.max(...volumes.filter((volume) => !completa || volume.numero <= naLista).map((volume) => volume.capitulo));
+    ultimoCapitulo = maiorNumero(volumes.filter((volume) => !completa || volume.numero <= naLista).map((volume) => volume.capitulo));
     // Em andamento, a página lista também os capítulos que ainda não saíram em volume. O limite descarta anos e datas.
     if (ultimoCapitulo && !completa) {
       const limite = ultimoCapitulo + 100;
@@ -325,7 +356,11 @@ function decidirVolumes(obra, contagens) {
   if (edicaoEmUso && porEdicao[edicaoEmUso] === null && emUso !== null) {
     return aplicarTotal({ ...uso, protegido: true }, "não conferido", null);
   }
-  if (japoneses === null) return aplicarTotal(uso, "não conferido", kitsu);
+  if (japoneses === null) {
+    // A ficha pode não trazer os volumes; em obra completa, a minha contagem e a da Kitsu decidem.
+    const duas = completa && conta !== null && kitsu !== null;
+    return aplicarTotal(uso, !duas ? "não conferido" : conta === kitsu ? "conferido" : "a revisar", kitsu);
+  }
 
   // Quem conta os livros da edição que reúne volumes continua nela, e o total cresce com os lançamentos.
   if (livros !== null && livros >= lido && (meu === livros || edicaoEmUso === "reunida")) {
