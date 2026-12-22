@@ -23,6 +23,7 @@ A versão do projeto em `develop` preserva o aplicativo e os dados existentes. C
 ## Validações
 
 - Parte 1, capas (22/12, Claude Code), EXECUTADA E APROVADA com coleção fictícia e perfil separado: 50 verificações simuladas; comparação real de 12 títulos entre a versão anterior e a nova; na tela, Land of the Lustrous, The Promised Neverland e The Climber com capa correta, falha de gravação, preenchimento automático, restauração das versões 1 e 2, 1280×720 e 390×844 sem cortes nem erros de console. The Promised Neverland e The Climber têm só a capa da série no Kitsu, sem volume confirmado. Limite: um homônimo "Título 1" ainda pode aparecer quando não existe "Vol. 1". Juiz não solicitado.
+- Testes e regras (22/12, após `13f48e6`), EXECUTADA E APROVADA: as verificações simuladas de capas viraram testes permanentes em `testes/capas.test.js` (`node --test`, 54 aprovados). Eles falham com o `capas.js` anterior à Parte 1 e com quatro defeitos plantados em cópias temporárias. O AGENTS.md deixou de contradizer as regras globais sobre commit e uso simultâneo da pasta; conferido por inspeção. O código do aplicativo não mudou. Cadastro, progresso, importação e backup ainda não têm testes permanentes.
 - Verificação funcional geral (22/12, em `3396d30`): cadastro, filtros, progresso, importação, backup e falhas aprovados com dados fictícios. Achado em aberto: com a coleção danificada, o app não permite baixar uma cópia antes de restaurar outra.
 - Nenhuma nova verificação funcional do aplicativo ou acesso à coleção pessoal foi realizado nesta migração documental.
 - Etapa 2D-01: links do README conferidos, conteúdo anterior preservado e Juiz APROVADO em uma nova sessão MXC read-only/never, sem erros inesperados. Inspeção documental EXECUTADA E APROVADA; testes funcionais NÃO APLICÁVEIS. A entrada anterior foi atualizada após o parecer, sem duplicação.
@@ -37,4 +38,5 @@ A versão do projeto em `develop` preserva o aplicativo e os dados existentes. C
 - 2026-12-21 — Etapa 2A: memória técnica consolidada no PROGRESSO.md.
 - 2026-12-21 — Etapa 2D-01: links de desenvolvimento adicionados ao README; fechar-etapa validada com parecer APROVADO.
 - 2026-12-21 — Etapa 2D-02: retirada do perfil de memória e fechamento documental pelo principal.
-- 2026-12-22 — Parte 1: busca de capas por títulos alternativos do Kitsu e por "Título 1" no Open Library.
+- 2026-12-22 — Parte 1: busca de capas por títulos alternativos do Kitsu e por "Título 1" no Open Library (`13f48e6`).
+- 2026-12-22 — Testes permanentes de capas e AGENTS.md alinhado às regras globais.
