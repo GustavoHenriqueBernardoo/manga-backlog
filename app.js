@@ -1672,7 +1672,6 @@ function contarUnidades(quantidade, unidade) {
  * @typedef {object} DadosDeProgresso
  * @property {number | null} total total exato da unidade registrada
  * @property {number | null} faltam unidades restantes; nulo sem total exato ou com progresso acima dele
- * @property {boolean} publicado o total se refere só ao que já foi publicado
  * @property {{minimo: number, maximo: number} | null} faixa horas da obra inteira, se ainda houver o que ler
  * @property {number | null} percentual
  * @property {string} registro
@@ -1686,7 +1685,7 @@ function dadosDeProgresso(manga) {
   const progresso = manga.progresso;
   /** @type {DadosDeProgresso} */
   const dados = {
-    total: null, faltam: null, publicado: false, faixa: null, percentual: null, registro: "", restante: "", tempo: "", motivoTempo: "",
+    total: null, faltam: null, faixa: null, percentual: null, registro: "", restante: "", tempo: "", motivoTempo: "",
   };
   if (!progressoValido(progresso?.unidade, progresso?.valor)) return dados;
 
@@ -1699,7 +1698,6 @@ function dadosDeProgresso(manga) {
   const publicado = ["ongoing", "hiatus"].includes(publicacao);
   dados.registro = unidade + " " + progresso.valor.replace(".", ",") + (total === null ? "" : " de " + total);
   dados.total = total;
-  dados.publicado = publicado;
   if (total === null) {
     dados.restante = "Total exato desconhecido.";
     return dados;
