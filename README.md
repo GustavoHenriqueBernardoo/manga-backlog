@@ -15,7 +15,15 @@ A coleção e o progresso ficam no navegador, não no GitHub. A versão online c
 
 O app oferece busca e filtros, modos Lista e Capas, acompanhamento de progresso e exportação e restauração de backups. Use o mesmo perfil e endereço para reencontrar a coleção. O repositório não inclui coleções, planilhas nem backups pessoais.
 
-Cadastro manual, importação e acompanhamento funcionam localmente. As consultas opcionais de cadastro e capas usam Kitsu e Open Library e precisam de internet. As capas oficiais incluídas são creditadas em [capas.js](./capas.js). A leitura de arquivos Excel usa [fflate](./vendor/fflate-LICENSE.txt).
+Cadastro manual, importação e acompanhamento funcionam localmente. Estas consultas são opcionais e precisam de internet:
+
+- cadastro: Kitsu;
+- capas: Kitsu e Open Library;
+- volumes e capítulos: Kitsu e Wikipédia em inglês.
+
+A conferência de volumes e capítulos só começa depois que você autoriza, no botão **Conferir volumes e capítulos**. A partir daí, o app confere sozinho as obras novas e, a cada 30 dias, as que ainda podem mudar. Só os títulos são enviados, e dá para desligar no mesmo lugar.
+
+As capas oficiais incluídas são creditadas em [capas.js](./capas.js). A leitura de arquivos Excel usa [fflate](./vendor/fflate-LICENSE.txt).
 
 ## Desenvolvimento
 

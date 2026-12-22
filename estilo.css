@@ -131,7 +131,16 @@ summary { cursor: pointer; }
 .restante-leitura progress { display: block; width: 100%; height: 1rem; margin-top: 0.35rem; accent-color: var(--destaque); }
 .tempo-restante { color: var(--secundaria); }
 .marca-dado { padding: 0.05rem 0.4rem; border-radius: 0.35rem; background: #4a3a1f; color: #ffda9f; font-size: 0.78rem; white-space: nowrap; }
+.marca-dado[data-marca="conferido"] { background: #214436; color: #c5f7db; }
+.marca-dado[data-marca="não conferido"] { background: #302b3f; color: var(--secundaria); }
 .motivo-marca { display: block; font-size: 0.875rem; }
+.dados-obra { display: grid; gap: 0.85rem; }
+.revisao-contagens { display: grid; gap: 0.45rem; padding: 0.7rem; border: 1px solid #7a6233; border-radius: 0.6rem; font-size: 0.875rem; }
+.revisao-contagens h3 { font-size: 1rem; }
+.revisao-contagens ul { margin: 0; padding-left: 1.1rem; }
+#progresso-contagens, #estado-contagens { color: var(--secundaria); font-size: 0.875rem; }
+#progresso-contagens { padding-bottom: 0.65rem; }
+#estado-contagens:empty { display: none; }
 .editor-progresso :is(input, select, button), .editor-inicio :is(input, button) { font: inherit; }
 .editor-progresso [aria-invalid="true"] { outline: 2px solid #ffafc4; }
 .editor-leitura { display: flex; flex-wrap: wrap; align-items: end; gap: 0.45rem; font-size: 0.875rem; }
@@ -141,8 +150,8 @@ summary { cursor: pointer; }
 .form-colecao { display: grid; gap: 0.65rem; }
 .form-colecao label { display: grid; gap: 0.2rem; }
 .form-colecao :is(input, select, button) { font: inherit; }
-.form-colecao [role="alert"] { color: #ffafc4; }
-.form-colecao [role="alert"]:empty { display: none; }
+:is(.form-colecao, .revisao-contagens) [role="alert"] { color: #ffafc4; }
+:is(.form-colecao, .revisao-contagens) [role="alert"]:empty { display: none; }
 .ajuda-cadastro { color: var(--secundaria); font-size: 0.875rem; }
 #estado-busca-manga:empty, #base-tempo-manga:empty, #aviso-dados-manga:empty { margin-bottom: -0.65rem; }
 .resultados-obras button { display: flex; align-items: center; gap: 0.65rem; width: 100%; text-align: left; }

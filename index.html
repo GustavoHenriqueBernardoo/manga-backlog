@@ -8,6 +8,7 @@
   <script src="vendor/fflate.js" defer></script>
   <script src="importar-v2.js" defer></script>
   <script src="capas.js" defer></script>
+  <script src="contagens.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -44,6 +45,7 @@
         <h2 id="titulo-previa">Títulos na aba V2</h2>
           <button id="revisar-capas" type="button" hidden>Revisar capas pendentes</button>
           <button id="preencher-capas" type="button" hidden>Preencher capas verificadas</button>
+          <button id="conferir-contagens" type="button" hidden>Conferir volumes e capítulos</button>
           <div class="modos-catalogo" role="group" aria-label="Visualização do catálogo">
             <button id="modo-lista" type="button" aria-pressed="true">Lista</button>
             <button id="modo-capas" type="button" aria-pressed="false">Capas</button>
@@ -80,6 +82,7 @@
         </div>
         <p id="mensagem-leitura" role="status"></p>
         <p id="progresso-capas" role="status" hidden></p>
+        <p id="progresso-contagens" role="status" hidden></p>
         <ul id="titulos" class="titulos-catalogo" aria-label="Títulos do catálogo"></ul>
         <details class="resumo-colecao"><summary>Resumo da coleção</summary><dl class="resumo" id="resumo"></dl></details>
       </div>
@@ -103,6 +106,21 @@
         <button id="fechar-capa" type="button">Cancelar</button>
         <button id="retirar-capa" type="button" hidden>Retirar capa escolhida</button>
         <button id="confirmar-capa" type="button" disabled>Confirmar capa</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="dialog-contagens" aria-labelledby="titulo-contagens">
+    <form id="form-contagens" class="form-colecao">
+      <h2 id="titulo-contagens">Conferir volumes e capítulos</h2>
+      <p id="explicacao-contagens"></p>
+      <p id="estado-contagens"></p>
+      <h3 id="titulo-a-revisar" hidden>Obras a revisar</h3>
+      <ul id="obras-a-revisar" class="resultados-obras" aria-labelledby="titulo-a-revisar" hidden></ul>
+      <p id="erro-contagens" role="alert"></p>
+      <div class="acoes-dialogo">
+        <button id="fechar-contagens" type="button">Fechar</button>
+        <button id="desligar-contagens" type="button" hidden>Desligar conferência automática</button>
+        <button id="iniciar-contagens" type="submit">Autorizar e conferir</button>
       </div>
     </form>
   </dialog>

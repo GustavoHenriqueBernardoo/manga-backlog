@@ -1,0 +1,698 @@
+// @ts-check
+"use strict";
+
+// Conferência de volumes e capítulos: lê a Wikipédia em inglês, compara com a Kitsu e com a coleção e decide
+// o total de cada obra. Este arquivo não acessa a página nem a coleção salva; quem grava é o app.js.
+
+/** @typedef {"volume" | "capitulo"} Unidade */
+/** @typedef {"conferido" | "a revisar" | "não conferido"} Marca */
+/** @typedef {"japonesa" | "americana" | "reunida"} Edicao a reunida é a americana com mais de um volume por livro */
+
+/**
+ * O que as fontes informam sobre uma obra. Nulo quando a fonte não informa.
+ * @typedef {object} Contagens
+ * @property {string | null} pagina página da Wikipédia usada
+ * @property {boolean | null} completa publicação encerrada no Japão; nulo sem a ficha da Wikipédia
+ * @property {number | null} japoneses volumes lançados no Japão
+ * @property {number | null} americanos último volume lançado nos EUA, pela numeração japonesa
+ * @property {number | null} livros livros americanos, quando reúnem mais de um volume
+ * @property {number | null} ultimoCapitulo
+ * @property {number | null} kitsuVolumes
+ * @property {number | null} kitsuCapitulos
+ */
+
+/**
+ * @typedef {object} Resultado
+ * @property {Marca} marca
+ * @property {number | null} total total aplicado; nulo mantém o da coleção
+ * @property {Edicao} [edicao] só nos volumes
+ * @property {boolean} [escolhido] a pessoa decidiu depois de ver os números
+ */
+
+/** @typedef {{consultadaEm: string, contagens: Contagens, volumes: Resultado, capitulos: Resultado}} Conferencia */
+
+/**
+ * Campos da obra usados na conferência.
+ * @typedef {object} ObraConferida
+ * @property {string} id
+ * @property {string} titulo
+ * @property {string} [volumes]
+ * @property {string} [capitulos]
+ * @property {{unidade: string, valor: string}} [progresso]
+ * @property {{provedor?: string}} [fonteCadastro]
+ * @property {Record<string, {total: number}>} [totaisParaCalculo]
+ * @property {Conferencia} [conferencia]
+ */
+
+/** @typedef {{titulo: string, texto: string}} PaginaDaWiki */
+/** @typedef {{numero: number, japao?: string, eua?: string, isbn: string, capitulo: number}} VolumeDaWiki */
+/** @typedef {{volumes: number | null, capitulos: number | null, titulos: string[]}} ObraNaKitsu */
+
+const modelosDeListaNumerada = "(?:numbered list|ordered list|#invoke:list\\s*\\|\\s*ordered)";
+
+/** @param {string} texto @returns {string} sem comentários e referências, que repetem datas e números */
+function limparWikitexto(texto) {
+  return texto.replace(/<!--[\s\S]*?-->/g, "").replace(/<ref[^>]*\/>/gi, "").replace(/<ref[\s\S]*?<\/ref>/gi, "")
+    .replaceAll("{{!}}", "|");
+}
+
+/** @param {string} texto @param {string} nome expressão com o nome do modelo @returns {string[]} conteúdo de cada {{nome …}} */
+function lerModelos(texto, nome) {
+  const encontrados = [];
+  for (const { index } of texto.matchAll(new RegExp(`\\{\\{\\s*${nome}\\s*(?=[|}\\n])`, "gi"))) {
+    const chaves = /\{\{|\}\}/g;
+    chaves.lastIndex = index;
+    let nivel = 0;
+    for (let achado = chaves.exec(texto); achado; achado = chaves.exec(texto)) {
+      nivel += achado[0] === "{{" ? 1 : -1;
+      if (nivel) continue;
+      encontrados.push(texto.slice(index + 2, achado.index));
+      break;
+    }
+  }
+  return encontrados;
+}
+
+/** @param {string} modelo @returns {string[]} partes separadas por "|", sem dividir modelos e links internos */
+function dividirModelo(modelo) {
+  const partes = [];
+  let nivel = 0;
+  let inicio = 0;
+  for (const { 0: sinal, index } of modelo.matchAll(/\{\{|\[\[|\}\}|\]\]|\|/g)) {
+    if (sinal !== "|") nivel += sinal === "{{" || sinal === "[[" ? 1 : -1;
+    else if (nivel === 0) {
+      partes.push(modelo.slice(inicio, index));
+      inicio = index + 1;
+    }
+  }
+  return [...partes, modelo.slice(inicio)];
+}
+
+/** @param {string} modelo @returns {Record<string, string>} parâmetros nomeados, com o nome em minúsculas */
+function lerParametros(modelo) {
+  return Object.fromEntries(dividirModelo(modelo).slice(1).map((parte) => {
+    const igual = parte.indexOf("=");
+    return [parte.slice(0, Math.max(igual, 0)).trim().toLowerCase(), parte.slice(igual + 1).trim()];
+  }));
+}
+
+/** @param {string} [texto] @returns {string | undefined} primeira data, em AAAA-MM-DD; mês e ano valem pelo dia 1 */
+function primeiraData(texto = "") {
+  const meses = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+  /** @type {string[]} */
+  const datas = [];
+  /** @param {string} ano @param {string} mes número ou nome em inglês @param {string} [dia] @returns {string} */
+  const anotar = (ano, mes, dia = "1") => {
+    const numero = Number(mes) || meses.indexOf(mes.slice(0, 3).toLowerCase()) + 1;
+    if (numero) datas.push(`${ano}-${String(numero).padStart(2, "0")}-${dia.padStart(2, "0")}`);
+    return "";
+  };
+  texto.replace(/\{\{[^{|}]*\|\s*(\d{4})\s*\|\s*(\d{1,2})(?:\s*\|\s*(\d{1,2}))?[^}]*\}\}/g, (_, ano, mes, dia) => anotar(ano, mes, dia))
+    .replace(/(\d{4})-(\d{2})-(\d{2})/g, (_, ano, mes, dia) => anotar(ano, mes, dia))
+    .replace(/([A-Z][a-z]+)\.? (\d{1,2}), (\d{4})/g, (_, mes, dia, ano) => anotar(ano, mes, dia))
+    .replace(/(\d{1,2}) ([A-Z][a-z]+) (\d{4})/g, (_, dia, mes, ano) => anotar(ano, mes, dia))
+    .replace(/([A-Z][a-z]+),? (\d{4})/g, (_, mes, ano) => anotar(ano, mes));
+  return datas.sort()[0];
+}
+
+/** @param {string} [titulo] @returns {string} só letras e números, para comparar títulos */
+function chaveDoTitulo(titulo = "") {
+  return titulo.replace(/\{\{noitalic\|/gi, "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
+    .replaceAll("×", "x").replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+/** @param {Record<string, string>} ficha @returns {number | null} o número inicial, como em "16 (lista)" */
+function volumesDaFicha({ volumes = "" }) {
+  return inteiroPositivo(/^\s*\d+/.exec(volumes)?.[0]);
+}
+
+/**
+ * Escolhe a ficha do mangá. Uma página pode ter várias, como a do romance de origem e a de uma continuação.
+ * @param {string} texto @param {string[]} titulos o da coleção e, depois, os outros títulos da Kitsu
+ * @returns {Record<string, string> | undefined} nulo também quando só há fichas de várias obras com outros títulos
+ */
+function lerFicha(texto, titulos) {
+  // Sem tipo, ou com um tipo que o modelo não conhece, a ficha é de mangá.
+  const fichas = lerModelos(limparWikitexto(texto), "infobox animanga/print").map(lerParametros)
+    .filter(({ type = "" }) => !/novel|film|mook|other/i.test(type));
+  const comTitulo = titulos.map((titulo) => fichas.find((ficha) => ficha.title && chaveDoTitulo(ficha.title) === chaveDoTitulo(titulo)));
+  const comVolumes = fichas.filter(volumesDaFicha);
+  return comTitulo.find(Boolean) ?? comVolumes.find((ficha) => !ficha.title)
+    ?? (comVolumes.length > 1 ? undefined : comVolumes[0] ?? fichas[0]);
+}
+
+/** @param {Record<string, string>} ficha @returns {{lista: string, secao: string}} nome da página da lista; vazio quando é a própria página */
+function lerEnderecoDaLista(ficha) {
+  const indicado = ficha.volume_list || ficha.chapter_list || "";
+  const [lista, secao = ""] = (/\[\[([^\]|]*)/.exec(indicado)?.[1] ?? indicado).split("#");
+  return { lista: lista.trim(), secao: secao.trim() };
+}
+
+/** @param {string} texto @param {string} secao @returns {string} a seção até o próximo título do mesmo nível; vazio se ela não existir */
+function recortarSecao(texto, secao) {
+  const titulos = [...texto.matchAll(/^(=+)\s*(.*?)\s*\1\s*$/gm)];
+  /** @param {string} nome */
+  const comNome = (nome) => titulos.filter((achado) => nome && chaveDoTitulo(achado[2]) === chaveDoTitulo(nome));
+  // Títulos repetidos recebem um número no endereço: "Ensaio_2" é a segunda seção chamada "Ensaio".
+  const [, nome, vez] = /^(.+)[ _](\d+)$/.exec(secao) ?? ["", "", "1"];
+  const titulo = comNome(secao)[0] ?? comNome(nome)[Number(vez) - 1];
+  if (!titulo) return "";
+  const resto = texto.slice(titulo.index + titulo[0].length);
+  const fim = resto.search(new RegExp(`^={1,${titulo[1].length}}[^=]`, "m"));
+  return fim < 0 ? resto : resto.slice(0, fim);
+}
+
+/**
+ * Trecho com os volumes do mangá. A mesma página pode trazer antes os do romance de origem.
+ * @param {string} texto @param {string} secao indicada na ficha @returns {string}
+ */
+function recortarLista(texto, secao) {
+  return [secao, "Manga"].map((nome) => recortarSecao(texto, nome)).find((trecho) => lerVolumes(trecho).length) ?? texto;
+}
+
+/** @param {string} texto @returns {string[]} páginas em que uma lista longa foi dividida, como "List of … chapters (1–187)" */
+function lerListasDivididas(texto) {
+  const nomes = limparWikitexto(texto).replaceAll("''", "").matchAll(/\bList of [^\]|{}#\n]*(?:chapters|volumes) \([^\]|{}#\n]*\)/g);
+  return [...new Set([...nomes].map((achado) => achado[0]))];
+}
+
+/** @param {string} texto @param {number} [limite] ignora números maiores, como anos soltos na página @returns {number} 0 sem capítulos numerados */
+function maiorCapitulo(texto, limite = 9999) {
+  const numeros = [0];
+  for (const modelo of lerModelos(texto, modelosDeListaNumerada)) {
+    const partes = dividirModelo(modelo).slice(1);
+    const inicio = Number(/^\s*start\s*=\s*(\d+)/i.exec(partes.find((parte) => /^\s*start\s*=/i.test(parte)) ?? "")?.[1] ?? 1);
+    const itens = partes.filter((parte) => parte.trim() && !/^\s*(?:ordered|[\w-]*(?:start|type|style)[\w-]*\s*=.*)\s*$/is.test(parte));
+    numeros.push(inicio + itens.length - 1);
+  }
+  // "* 675. …", "*107. …", "*Round 1494: …", "* Chapters 97–102" e "*Mission: 128–137".
+  const linhas = texto.matchAll(/^\s*[*:#|]+\s*'{0,3}(?:#|\p{L}+[.:]?)?\s*(\d{1,4})(?:\s*[-–]\s*(\d{1,4})(?!\d)|\s*[.:)])/gimu);
+  for (const linha of linhas) numeros.push(Number(linha[2] ?? linha[1]));
+  return Math.max(...numeros.filter((numero) => numero <= limite));
+}
+
+/** @param {string} texto @returns {VolumeDaWiki[]} volumes em ordem; para quando a numeração recomeça, pois ali começa outra obra */
+function lerVolumes(texto) {
+  /** @type {VolumeDaWiki[]} */
+  const volumes = [];
+  for (const modelo of lerModelos(limparWikitexto(texto), "graphic novel list")) {
+    const campos = lerParametros(modelo);
+    const numero = Number(campos.volumenumber);
+    if (!Number.isSafeInteger(numero) || numero < 1) continue;
+    if (volumes.length && numero <= volumes[volumes.length - 1].numero) break;
+    volumes.push({
+      numero,
+      japao: primeiraData(campos.originalreldate || campos.reldate),
+      eua: primeiraData(campos.licensedreldate),
+      isbn: (campos.licensedisbn ?? "").replace(/[^\dX]/gi, "").slice(0, 13),
+      capitulo: Math.max(0, ...Object.entries(campos).filter(([nome]) => nome.startsWith("chapterlist")).map(([, lista]) => maiorCapitulo(lista))),
+    });
+  }
+  return volumes;
+}
+
+/** @param {unknown} valor @returns {number | null} só números exatos: "419+" e "~65" não contam */
+function inteiroPositivo(valor) {
+  const texto = String(valor ?? "").trim();
+  const numero = Number(texto);
+  return /^\d+$/.test(texto) && Number.isSafeInteger(numero) && numero > 0 ? numero : null;
+}
+
+/** @param {number | null} valor @param {number | null} referencia @returns {boolean} até 10% de diferença são capítulos extras */
+function capitulosProximos(valor, referencia) {
+  return valor !== null && referencia !== null && Math.abs(valor - referencia) <= referencia * 0.1;
+}
+
+/**
+ * Tira os números da ficha e da lista de volumes. A lista só vale se chegar ao volume que a ficha informa.
+ * @param {string} pagina @param {Record<string, string>} ficha @param {string[]} listas textos com os volumes, na ordem das páginas
+ * @param {ObraNaKitsu | null} kitsu @param {string} hoje AAAA-MM-DD @returns {Contagens}
+ */
+function contarNaWikipedia(pagina, ficha, listas, kitsu, hoje) {
+  const completa = /\b(?:19|20)\d{2}\b/.test(ficha.last ?? "") && !/hiatus|present/i.test(ficha.last);
+  const volumes = listas.flatMap(lerVolumes).sort((a, b) => a.numero - b.numero)
+    .filter((volume, indice, todos) => volume.numero !== todos[indice - 1]?.numero);
+  const naFicha = volumesDaFicha(ficha);
+  const naLista = volumes.findLast((volume) => volume.japao && volume.japao <= hoje)?.numero ?? null;
+  const adiantada = !completa && naLista !== null && naFicha !== null && naLista > naFicha && naLista - naFicha <= 2;
+  const listaVale = naLista !== null && (naLista === naFicha || adiantada);
+  const japoneses = listaVale ? naLista : naFicha;
+
+  const nosEua = listaVale ? volumes.filter((volume) => volume.numero <= naLista && volume.eua && volume.eua <= hoje) : [];
+  // Volumes do mesmo livro têm o mesmo ISBN e a mesma data; só o ISBN igual é erro de digitação.
+  const livros = new Set(nosEua.map(({ numero, isbn, eua }) => isbn ? isbn + eua : numero)).size;
+
+  let ultimoCapitulo = 0;
+  if (listaVale) {
+    ultimoCapitulo = Math.max(...volumes.filter((volume) => !completa || volume.numero <= naLista).map((volume) => volume.capitulo));
+    // Em andamento, a página lista também os capítulos que ainda não saíram em volume. O limite descarta anos e datas.
+    if (ultimoCapitulo && !completa) {
+      const limite = ultimoCapitulo + 100;
+      ultimoCapitulo = Math.max(ultimoCapitulo, ...listas.map((texto) => maiorCapitulo(limparWikitexto(texto), limite)));
+    }
+  }
+  const outroCorte = completa && kitsu?.capitulos && kitsu.volumes === japoneses && !capitulosProximos(ultimoCapitulo, kitsu.capitulos);
+  return {
+    pagina,
+    completa,
+    japoneses,
+    americanos: nosEua.at(-1)?.numero ?? null,
+    livros: livros < nosEua.length ? livros : null,
+    // Numeração que recomeça a cada volume não passa da quantidade de volumes.
+    ultimoCapitulo: ultimoCapitulo > (japoneses ?? 0) && !outroCorte ? ultimoCapitulo : null,
+    kitsuVolumes: kitsu?.volumes ?? null,
+    kitsuCapitulos: kitsu?.capitulos ?? null,
+  };
+}
+
+/** @param {Unidade} unidade @returns {"volumes" | "capitulos"} o mesmo nome na obra e na conferência */
+function campoDaUnidade(unidade) {
+  return unidade === "volume" ? "volumes" : "capitulos";
+}
+
+/**
+ * O que já vale na unidade antes de uma decisão nova.
+ * @param {ObraConferida} obra @param {Unidade} unidade
+ */
+function usoDoTotal(obra, unidade) {
+  const campo = campoDaUnidade(unidade);
+  const anterior = obra.conferencia?.[campo];
+  const meu = inteiroPositivo(obra[campo]);
+  const lido = obra.progresso?.unidade === unidade ? Number(obra.progresso.valor) : 0;
+  return {
+    anterior,
+    meu,
+    lido,
+    /** O número que veio da Kitsu não confirma a própria Kitsu. */
+    conta: obra.fonteCadastro?.provedor === "Kitsu" ? null : meu,
+    /** Um total menor que o progresso não está em uso. */
+    emUso: [anterior?.total, meu].find((total) => total && total >= lido) ?? null,
+    /** Não muda sozinho o que a pessoa escolheu nem a edição que ela está lendo por volume, salvo com total manual. */
+    protegido: !!anterior?.escolhido || (unidade === "volume" && lido > 0 && !obra.totaisParaCalculo?.volume),
+  };
+}
+
+/**
+ * Aplica o total quando a contagem foi confirmada, cabe no progresso e a troca é permitida. Nos outros casos fica o
+ * que está protegido ou, sem proteção, o número da coleção; na falta dele, vale o da fonte.
+ * @param {ReturnType<typeof usoDoTotal>} uso @param {Marca} marca @param {number | null} alvo
+ * @param {Edicao} [edicao] a do alvo @param {boolean} [podeCrescer] @returns {Resultado}
+ */
+function aplicarTotal({ anterior, meu, lido, emUso, protegido }, marca, alvo, edicao, podeCrescer = false) {
+  /** @param {number | null} total */
+  const cabe = (total) => total !== null && total >= lido;
+  const troca = !protegido || emUso === null || emUso === alvo || (podeCrescer && alvo !== null && alvo > emUso);
+  const aplica = marca === "conferido" && cabe(alvo) && troca;
+  const total = aplica ? alvo : (protegido ? [emUso, alvo] : [meu, alvo, emUso]).find(cabe) ?? null;
+  const edicaoDoTotal = total === alvo ? edicao : total === (anterior?.total ?? meu) ? anterior?.edicao : undefined;
+  return {
+    marca: marca === "conferido" && !aplica ? "a revisar" : marca,
+    total: total === meu ? null : total,
+    ...(total !== null && edicaoDoTotal && { edicao: edicaoDoTotal }),
+  };
+}
+
+/** @param {ObraConferida} obra @param {Contagens} contagens @returns {Resultado} */
+function decidirVolumes(obra, contagens) {
+  const { completa, japoneses, americanos, livros, kitsuVolumes: kitsu } = contagens;
+  const uso = usoDoTotal(obra, "volume");
+  const { meu, conta, lido, emUso } = uso;
+  const edicaoEmUso = uso.anterior?.edicao;
+  const daWikipedia = [japoneses, americanos];
+
+  // Sem notícia da edição em uso nesta consulta, o total não muda.
+  const porEdicao = { japonesa: japoneses, americana: completa ? japoneses : americanos, reunida: livros };
+  if (edicaoEmUso && porEdicao[edicaoEmUso] === null && emUso !== null) {
+    return aplicarTotal({ ...uso, protegido: true }, "não conferido", null);
+  }
+  if (japoneses === null) return aplicarTotal(uso, "não conferido", kitsu);
+
+  // Quem conta os livros da edição que reúne volumes continua nela, e o total cresce com os lançamentos.
+  if (livros !== null && livros >= lido && (meu === livros || edicaoEmUso === "reunida")) {
+    return aplicarTotal(uso, "conferido", livros, "reunida", true);
+  }
+
+  if (completa) {
+    const edicao = americanos === japoneses && livros === null ? "americana" : "japonesa";
+    if (kitsu === japoneses || conta === japoneses) return aplicarTotal(uso, "conferido", japoneses, edicao);
+    if (conta !== null && conta === kitsu) return aplicarTotal(uso, "conferido", conta);
+    return aplicarTotal(uso, kitsu === null && conta === null ? "não conferido" : "a revisar", japoneses, edicao);
+  }
+
+  // Em andamento: a americana serve se tiver a mesma divisão, dois terços dos volumes e couber no progresso.
+  const lancados = livros === null ? americanos ?? 0 : 0;
+  // Com leitura por volume iniciada, a edição em uso não muda; um total acima da americana só pode ser da japonesa.
+  const edicaoFixa = lido > 0 ? edicaoEmUso ?? (emUso !== null && emUso > lancados ? "japonesa" : undefined) : undefined;
+  const cabeAmericana = lancados > 0 && lancados >= lido;
+  const edicao = cabeAmericana && (edicaoFixa ? edicaoFixa === "americana" : lancados * 3 >= japoneses * 2) ? "americana" : "japonesa";
+  const kitsuDiscorda = kitsu !== null && !daWikipedia.includes(kitsu) && !(conta !== null && daWikipedia.includes(conta));
+  return aplicarTotal(uso, kitsuDiscorda ? "a revisar" : "conferido", edicao === "americana" ? lancados : japoneses, edicao, true);
+}
+
+/** @param {ObraConferida} obra @param {Contagens} contagens @returns {Resultado} */
+function decidirCapitulos(obra, contagens) {
+  const { completa, japoneses, ultimoCapitulo: ultimo, kitsuVolumes, kitsuCapitulos: kitsu } = contagens;
+  const uso = usoDoTotal(obra, "capitulo");
+  const { meu, conta } = uso;
+  const minhaComKitsu = capitulosProximos(conta, kitsu);
+
+  if (ultimo !== null) {
+    const bastaWikipedia = !completa && kitsu === null;
+    if (bastaWikipedia || capitulosProximos(kitsu, ultimo) || capitulosProximos(conta, ultimo)) {
+      return aplicarTotal(uso, "conferido", ultimo, undefined, !completa);
+    }
+    if (completa && minhaComKitsu) return aplicarTotal(uso, "conferido", meu);
+    return aplicarTotal(uso, kitsu === null && conta === null ? "não conferido" : "a revisar", ultimo);
+  }
+  if (meu !== null) {
+    if (completa !== null && minhaComKitsu) return aplicarTotal(uso, "conferido", meu);
+    return aplicarTotal(uso, completa && conta !== null && kitsu !== null ? "a revisar" : "não conferido", meu);
+  }
+  // Em andamento, a contagem da Kitsu costuma estar atrasada.
+  const serveKitsu = completa === null || (completa && japoneses !== null && kitsuVolumes === japoneses);
+  return aplicarTotal(uso, "não conferido", serveKitsu ? kitsu : null);
+}
+
+/** @param {Contagens} contagens @param {Unidade} unidade @returns {string} números que motivam a pergunta; a escolha vale enquanto não mudarem */
+function numerosDaPergunta({ completa, japoneses, americanos, kitsuVolumes, ultimoCapitulo, kitsuCapitulos }, unidade) {
+  return (unidade === "volume" ? [completa, japoneses, kitsuVolumes, completa ? null : americanos] : [ultimoCapitulo, kitsuCapitulos]).join();
+}
+
+/**
+ * Decide os totais com o que as fontes informaram. Não altera a obra.
+ * @param {ObraConferida} obra @param {Contagens} contagens @param {string} consultadaEm data em ISO @returns {Conferencia}
+ */
+function conferirObra(obra, contagens, consultadaEm) {
+  const antes = obra.conferencia?.contagens;
+  /** @param {Unidade} unidade @returns {Resultado} */
+  const decidir = (unidade) => {
+    const { anterior, meu, lido } = usoDoTotal(obra, unidade);
+    const escolhaVale = antes && anterior?.escolhido && (anterior.total ?? meu ?? 0) >= lido
+      && numerosDaPergunta(antes, unidade) === numerosDaPergunta(contagens, unidade);
+    if (escolhaVale) return anterior;
+    return unidade === "volume" ? decidirVolumes(obra, contagens) : decidirCapitulos(obra, contagens);
+  };
+  return { consultadaEm, contagens, volumes: decidir("volume"), capitulos: decidir("capitulo") };
+}
+
+/**
+ * Resultado que serve ao progresso atual, que pode ter avançado depois da consulta.
+ * @param {ObraConferida} obra @param {Unidade} unidade @returns {Resultado | null} nulo sem conferência
+ */
+function contagemEmVigor(obra, unidade) {
+  const resultado = obra.conferencia?.[campoDaUnidade(unidade)];
+  if (!obra.conferencia || !resultado) return null;
+  const { meu, lido } = usoDoTotal(obra, unidade);
+  // Sem total próprio, a marca "conferido" fala do número da coleção.
+  const total = resultado.total ?? (resultado.marca === "conferido" ? meu : null);
+  if (total === null || total >= lido) return resultado;
+  // A numeração é a mesma: quem passou da edição americana segue na japonesa.
+  const { japoneses } = obra.conferencia.contagens;
+  if (resultado.edicao === "americana" && japoneses !== null && japoneses >= lido) {
+    return { ...resultado, total: japoneses, edicao: "japonesa" };
+  }
+  return { marca: "a revisar", total: null };
+}
+
+/** @param {ObraConferida} obra @param {Unidade} unidade @returns {Marca | ""} vazia sem conferência ou com outro total definido pela pessoa */
+function marcaDaContagem(obra, unidade) {
+  const emVigor = contagemEmVigor(obra, unidade);
+  const manual = obra.totaisParaCalculo?.[unidade]?.total;
+  if (!emVigor || !manual) return emVigor?.marca ?? "";
+  return emVigor.marca === "conferido" && manual === (emVigor.total ?? inteiroPositivo(obra[campoDaUnidade(unidade)])) ? "conferido" : "";
+}
+
+/** @param {ObraConferida} obra @param {Unidade} unidade @returns {{total: number, origem: string}[]} para a pessoa comparar */
+function numerosDasFontes(obra, unidade) {
+  if (!obra.conferencia) return [];
+  const { completa, japoneses, americanos, livros, kitsuVolumes, ultimoCapitulo, kitsuCapitulos } = obra.conferencia.contagens;
+  /** @type {[string, number | null][]} */
+  const numeros = unidade === "volume"
+    ? [["Wikipédia, edição americana", completa || livros ? null : americanos], ["Wikipédia, edição japonesa", japoneses], ["Kitsu", kitsuVolumes]]
+    : [["Wikipédia, último capítulo", ultimoCapitulo], ["Kitsu", kitsuCapitulos]];
+  return numeros.flatMap(([origem, total]) => total === null ? [] : [{ total, origem }]);
+}
+
+/**
+ * Totais que a pessoa pode escolher: os das fontes, o que está em uso e o dela. Os menores que o progresso não servem.
+ * @param {ObraConferida} obra @param {Unidade} unidade
+ * @returns {{total: number | null, texto: string}[]} total nulo mantém o número da coleção
+ */
+function opcoesDeTotal(obra, unidade) {
+  const { meu, lido, emUso } = usoDoTotal(obra, unidade);
+  const dasFontes = numerosDasFontes(obra, unidade).map(({ total }) => total);
+  return [...new Set([...dasFontes, emUso, meu])].flatMap((total) => {
+    if (total === null || total < lido) return [];
+    const texto = total === meu ? `${emUso === meu ? "Manter" : "Usar"} o meu (${meu})` : `${dasFontes.includes(total) ? "Usar" : "Manter"} ${total}`;
+    return [{ total: total === meu ? null : total, texto }];
+  });
+}
+
+/** @param {ObraConferida} obra @param {Unidade} unidade @param {number | null} total nulo mantém o número da coleção */
+function escolherTotal(obra, unidade, total) {
+  if (!obra.conferencia) throw new Error("A coleção mudou em outra aba. Reabra a página antes de escolher.");
+  const campo = campoDaUnidade(unidade);
+  const { japoneses, americanos, livros } = obra.conferencia.contagens;
+  const anterior = obra.conferencia[campo];
+  /** @type {Edicao | undefined} */
+  let edicao;
+  if (total === anterior.total) edicao = anterior.edicao;
+  else if (unidade === "volume" && total !== null && total === americanos && livros === null) edicao = "americana";
+  else if (unidade === "volume" && total !== null && total === japoneses) edicao = "japonesa";
+  obra.conferencia = { ...obra.conferencia, [campo]: { marca: "conferido", total, ...(edicao && { edicao }), escolhido: true } };
+}
+
+/** @param {Contagens} contagens @returns {number} capítulos que a Kitsu conta além do último numerado */
+function capitulosExtras({ ultimoCapitulo, kitsuCapitulos }) {
+  return ultimoCapitulo !== null && kitsuCapitulos !== null && capitulosProximos(kitsuCapitulos, ultimoCapitulo)
+    ? Math.max(0, kitsuCapitulos - ultimoCapitulo) : 0;
+}
+
+/** @param {ObraConferida} obra @param {number} agora em ms @returns {boolean} obra sem conferência ou com dados de 30 dias que ainda podem mudar */
+function precisaConferir({ conferencia, progresso }, agora) {
+  if (!conferencia) return true;
+  const { completa, japoneses, americanos, ultimoCapitulo } = conferencia.contagens;
+  // Quem passou do último número conhecido já leu um lançamento posterior à consulta; basta esperar um dia.
+  const ultimo = progresso?.unidade === "volume" ? japoneses : ultimoCapitulo;
+  const passou = !completa && ultimo !== null && Number(progresso?.valor) > ultimo;
+  // O valor absoluto cobre uma data futura, gravada com o relógio errado.
+  const dias = Math.abs(agora - Date.parse(conferencia.consultadaEm)) / (24 * 60 * 60 * 1000);
+  if (dias < (passou ? 1 : 30)) return false;
+  return !completa || (americanos !== null && americanos < (japoneses ?? 0))
+    || conferencia.volumes.marca !== "conferido" || conferencia.capitulos.marca !== "conferido";
+}
+
+/** @param {any} valor campo `conferencia` lido da coleção ou de um backup @returns {boolean} */
+function conferenciaValida(valor) {
+  const contagens = valor?.contagens;
+  /** @param {unknown} numero */
+  const numeroOuNulo = (numero) => numero === null || (Number.isSafeInteger(numero) && Number(numero) > 0);
+  /** @param {any} resultado @param {string[]} edicoes */
+  const resultadoValido = (resultado, edicoes) => ["conferido", "a revisar", "não conferido"].includes(resultado?.marca)
+    && numeroOuNulo(resultado.total) && [undefined, true].includes(resultado.escolhido)
+    && (resultado.edicao === undefined || edicoes.includes(resultado.edicao));
+  return typeof valor?.consultadaEm === "string" && Number.isFinite(Date.parse(valor.consultadaEm))
+    && !!contagens && [true, false, null].includes(contagens.completa)
+    && (contagens.pagina === null || (typeof contagens.pagina === "string" && contagens.pagina.length > 0 && contagens.pagina.length <= 255))
+    && ["japoneses", "americanos", "livros", "ultimoCapitulo", "kitsuVolumes", "kitsuCapitulos"].every((campo) => numeroOuNulo(contagens[campo]))
+    && resultadoValido(valor.volumes, ["japonesa", "americana", "reunida"]) && resultadoValido(valor.capitulos, []);
+}
+
+/**
+ * Obra da Kitsu com o mesmo título. Romances e histórias curtas de mesmo nome não servem.
+ * @param {{title: string, outrosTitulos: string[], type?: string, volumes?: unknown, chapters?: unknown}[]} obras
+ * @param {string} titulo @returns {ObraNaKitsu | null}
+ */
+function escolherNaKitsu(obras, titulo) {
+  const chave = chaveDoTitulo(titulo);
+  const obra = obras.find(({ type, title, outrosTitulos }) => ["manga", "manhwa", "manhua"].includes(type ?? "")
+    && chave && [title, ...outrosTitulos].some((nome) => chaveDoTitulo(nome) === chave));
+  // A Kitsu usa zero para contagem desconhecida.
+  return obra ? {
+    volumes: inteiroPositivo(obra.volumes), capitulos: inteiroPositivo(obra.chapters), titulos: [obra.title, ...obra.outrosTitulos],
+  } : null;
+}
+
+/** @param {string} titulo @returns {string[]} nomes de página a procurar; retira o que a Wikipédia não aceita em títulos */
+function paginasDoTitulo(titulo) {
+  const nome = titulo.replace(/[\[\]{}|<>#\p{Cc}\p{Cs}]+/gu, " ").replace(/\s+/g, " ").trim();
+  return nome ? [`${nome} (manga)`, nome] : [];
+}
+
+/** @param {number} ms @param {AbortSignal} sinal @returns {Promise<void>} */
+async function pausar(ms, sinal) {
+  sinal.throwIfAborted();
+  if (ms <= 0) return;
+  await new Promise((resolver) => {
+    const fim = () => {
+      clearTimeout(espera);
+      sinal.removeEventListener("abort", fim);
+      resolver(undefined);
+    };
+    const espera = setTimeout(fim, ms);
+    sinal.addEventListener("abort", fim);
+  });
+  sinal.throwIfAborted();
+}
+
+let proximaConsultaWiki = 0;
+
+/**
+ * Lê páginas da Wikipédia em inglês, até 50 por pedido, um pedido por vez.
+ * @param {string[]} titulos @param {AbortSignal} sinal @param {boolean} [soFicha] traz só a introdução, onde fica a ficha
+ * @returns {Promise<Map<string, PaginaDaWiki>>} pelo título pedido, já com os redirecionamentos seguidos
+ */
+async function consultarWikipedia(titulos, sinal, soFicha = false) {
+  /** @type {string[][]} */
+  const pedidos = [];
+  let tamanho = Infinity;
+  for (const titulo of new Set(titulos)) {
+    if (/[[\]{}|<>]/.test(titulo)) continue;
+    const ocupa = encodeURIComponent(titulo).length + 3;
+    // Títulos em japonês ocupam muito espaço no endereço, que tem limite próprio.
+    if (tamanho + ocupa > 6000 || pedidos[pedidos.length - 1].length === 50) {
+      pedidos.push([]);
+      tamanho = 0;
+    }
+    pedidos[pedidos.length - 1].push(titulo);
+    tamanho += ocupa;
+  }
+
+  /** @type {Map<string, PaginaDaWiki>} */
+  const encontradas = new Map();
+  for (const pedido of pedidos) {
+    /** @type {Map<string, string>} */
+    const textos = new Map();
+    /** @type {Map<string, string>} */
+    const destinos = new Map();
+    /** @type {Record<string, string> | undefined} */
+    let continuacao = {};
+    for (let parte = 0; continuacao && parte < 20; parte += 1) {
+      const dados = await pedirPaginas(pedido, sinal, soFicha, continuacao);
+      for (const { from, to } of [...(dados.query.normalized ?? []), ...(dados.query.redirects ?? [])]) destinos.set(from, to);
+      for (const { title, revisions } of dados.query.pages ?? []) {
+        const texto = revisions?.[0]?.slots?.main?.content;
+        if (typeof texto === "string") textos.set(title, texto);
+      }
+      continuacao = dados.continue;
+    }
+    for (const titulo of pedido) {
+      let nome = titulo;
+      for (let salto = 0; salto < 4; salto += 1) nome = destinos.get(nome) ?? nome;
+      const texto = textos.get(nome);
+      if (texto !== undefined) encontradas.set(titulo, { titulo: nome, texto });
+    }
+  }
+  return encontradas;
+}
+
+/**
+ * @param {string[]} titulos @param {AbortSignal} sinal @param {boolean} soFicha @param {Record<string, string>} continuacao
+ * @returns {Promise<any>} resposta da API com `query`
+ */
+async function pedirPaginas(titulos, sinal, soFicha, continuacao) {
+  await pausar(proximaConsultaWiki - Date.now(), sinal);
+  const url = new URL("https://en.wikipedia.org/w/api.php");
+  url.search = new URLSearchParams({
+    action: "query", format: "json", formatversion: "2", origin: "*", redirects: "1",
+    prop: "revisions", rvprop: "content", rvslots: "main", ...(soFicha && { rvsection: "0" }),
+    titles: titulos.join("|"), ...continuacao,
+  }).toString();
+  try {
+    const resposta = await fetch(url, {
+      signal: AbortSignal.any([sinal, AbortSignal.timeout(20000)]), credentials: "omit", referrerPolicy: "no-referrer",
+    });
+    if (!resposta.ok) throw Object.assign(new Error("Wikipédia indisponível."), { resposta });
+    const dados = await resposta.json();
+    if (!dados?.query) throw new Error("Resposta da Wikipédia inválida.");
+    return dados;
+  } finally {
+    proximaConsultaWiki = Date.now() + 1500;
+  }
+}
+
+/** Respostas de um lote interrompido, para não repetir a consulta ao retomar. @type {Map<string, ObraNaKitsu | null>} */
+const kitsuConsultada = new Map();
+
+/**
+ * Consulta as duas fontes para um lote de obras. Obras que a Kitsu recusou ficam fora do resultado.
+ * @param {{id: string, titulo: string}[]} obras @param {AbortSignal} sinal @param {() => void} avisar chamado a cada obra
+ * @returns {Promise<Map<string, Contagens>>} pelo identificador da obra
+ */
+async function consultarContagens(obras, sinal, avisar) {
+  const consultas = [];
+  let recusas = 0;
+  for (const { id, titulo } of obras) {
+    const termo = tituloParaBuscarCapa(titulo);
+    let kitsu = kitsuConsultada.get(termo);
+    if (kitsu === undefined) {
+      try {
+        kitsu = escolherNaKitsu(await buscarObrasKitsu(termo, sinal), termo);
+        recusas = 0;
+      } catch (falha) {
+        recusas += 1;
+        if (falhaTemporaria(falha) || recusas === 4) throw falha;
+        continue;
+      }
+      kitsuConsultada.set(termo, kitsu);
+    }
+    const outros = (kitsu?.titulos ?? []).filter((nome) => nome !== termo && nome.length > 3 && /^[\x20-\x7e\u00c0-\u024f]+$/.test(nome));
+    consultas.push({ id, termo, kitsu, outros: [...new Set(outros)].slice(0, 4) });
+    avisar();
+  }
+
+  const paginas = await consultarWikipedia(consultas.flatMap(({ termo }) => paginasDoTitulo(termo)), sinal, true);
+  /** @param {(typeof consultas)[number]} consulta @param {string[]} nomes onde procurar */
+  const acharFicha = ({ termo, outros }, nomes) => {
+    for (const nome of nomes.flatMap(paginasDoTitulo)) {
+      const pagina = paginas.get(nome);
+      const ficha = pagina && lerFicha(pagina.texto, [termo, ...outros]);
+      if (ficha) return { pagina: pagina.titulo, ficha, ...lerEnderecoDaLista(ficha) };
+    }
+    return null;
+  };
+  const semFicha = consultas.filter((consulta) => !acharFicha(consulta, [consulta.termo]));
+  const outras = await consultarWikipedia(semFicha.flatMap(({ outros }) => outros.flatMap(paginasDoTitulo)), sinal, true);
+  for (const [nome, pagina] of outras) paginas.set(nome, pagina);
+
+  const leituras = consultas.map((consulta) => {
+    const achada = acharFicha(consulta, [consulta.termo, ...consulta.outros]);
+    return { ...consulta, achada, fonte: achada ? achada.lista || achada.pagina : "" };
+  });
+  const listas = await consultarWikipedia(leituras.flatMap(({ fonte }) => fonte || []), sinal);
+  /** @param {(typeof leituras)[number]} leitura @returns {string[]} nomes das partes, quando a página indicada não tem todos os volumes */
+  const partesDaLista = ({ achada, fonte }) => {
+    const lista = listas.get(fonte)?.texto;
+    if (!lista || !achada?.lista || lerVolumes(lista).length >= (volumesDaFicha(achada.ficha) ?? 0)) return [];
+    return lerListasDivididas(lista).slice(-12);
+  };
+  const divididas = await consultarWikipedia(leituras.flatMap(partesDaLista), sinal);
+
+  const hoje = new Date().toISOString().slice(0, 10);
+  /** @type {Map<string, Contagens>} */
+  const contagens = new Map();
+  for (const leitura of leituras) {
+    const { id, termo, kitsu, achada, fonte } = leitura;
+    const partes = partesDaLista(leitura).flatMap((nome) => divididas.get(nome)?.texto ?? []);
+    const lista = listas.get(fonte)?.texto ?? "";
+    contagens.set(id, achada ? contarNaWikipedia(achada.pagina, achada.ficha,
+      partes.length ? partes : [recortarLista(lista, achada.secao)], kitsu, hoje) : {
+      pagina: null, completa: null, japoneses: null, americanos: null, livros: null, ultimoCapitulo: null,
+      kitsuVolumes: kitsu?.volumes ?? null, kitsuCapitulos: kitsu?.capitulos ?? null,
+    });
+    kitsuConsultada.delete(termo);
+  }
+  return contagens;
+}
+
+/** @param {any} falha @returns {boolean} falha de rede ou limite de uso: a fonte pode responder mais tarde */
+function falhaTemporaria(falha) {
+  return !falha?.resposta || [429, 503].includes(falha.resposta.status);
+}
+
+/** @param {any} falha @returns {number} ms até a próxima tentativa, entre 1 minuto e 1 dia; respeita Retry-After em segundos ou em data */
+function esperaDepoisDaFalha(falha) {
+  const pedida = falha?.resposta?.headers.get("Retry-After") ?? "";
+  const ms = /^\d+$/.test(pedida) ? Number(pedida) * 1000 : Date.parse(pedida) - Date.now();
+  return Math.min(Math.max(60 * 1000, ms || 0), 24 * 60 * 60 * 1000);
+}

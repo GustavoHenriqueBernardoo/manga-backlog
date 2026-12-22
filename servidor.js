@@ -15,7 +15,7 @@ const tipos = {
   ".jpg": "image/jpeg",
 };
 const arquivos = new Set([
-  "index.html", "estilo.css", "app.js", "importar-v2.js", "capas.js",
+  "index.html", "estilo.css", "app.js", "importar-v2.js", "capas.js", "contagens.js",
   "vendor/fflate.js", "capas/death-note-vol-1.jpg", "capas/hunter-x-hunter-vol-1.jpg",
 ]);
 

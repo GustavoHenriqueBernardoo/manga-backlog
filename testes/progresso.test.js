@@ -25,6 +25,7 @@ const { createContext, runInContext } = require("node:vm");
  */
 
 const codigoApp = readFileSync(join(__dirname, "..", "app.js"), "utf8");
+const codigoContagens = readFileSync(join(__dirname, "..", "contagens.js"), "utf8");
 const pagina = readFileSync(join(__dirname, "..", "index.html"), "utf8");
 
 /** @param {string} nome @returns {string} */
@@ -37,9 +38,16 @@ function constanteDoApp(nome) {
 // O app.js depende da página; por isso só as declarações são carregadas, sem executar o início do app.
 const constantes = ["publicacoes", "unidadesProgresso", "situacoesLeitura", "formatoBackup"].map(constanteDoApp);
 const funcoes = codigoApp.match(/^(?:async )?function \w+\([\s\S]*?^}/gm) ?? [];
-/** @type {Record<string, any>} */
-const app = createContext({ crypto });
-runInContext([...constantes, ...funcoes].join("\n"), app);
+
+/** @returns {Record<string, any>} ambiente novo, com os dois arquivos carregados em separado, como na página */
+function carregarApp() {
+  const contexto = createContext({ crypto });
+  runInContext(codigoContagens, contexto);
+  runInContext([...constantes, ...funcoes].join("\n"), contexto);
+  return contexto;
+}
+
+const app = carregarApp();
 
 /** @param {string} valor @param {Obra} [dados] @returns {Obra} obra de 12 volumes e 120 capítulos, lida por volume e com o tempo confirmado numa versão anterior */
 const porVolume = (valor, dados) => ({
@@ -228,9 +236,7 @@ test("salvar o total grava o campo que a versão publicada exige", async (t) => 
  * @param {{nosDetalhes?: boolean, falha?: boolean, cartaoSumiu?: boolean}} [situacao]
  */
 function avancar({ nosDetalhes = false, falha = false, cartaoSumiu = false } = {}) {
-  /** @type {Record<string, any>} */
-  const pagina = createContext({ crypto });
-  runInContext([...constantes, ...funcoes].join("\n"), pagina);
+  const pagina = carregarApp();
   const obra = porVolume("2", { id: "a" });
   let salva = { versao: 2, arquivo: "", mangas: [obra] };
   const criarLugar = () => {

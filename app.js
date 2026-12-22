@@ -52,6 +52,7 @@ const estaNoGitHubPages = location.protocol === "https:" && location.hostname.en
   && [pastaPublicada, `${pastaPublicada}index.html`].includes(location.pathname);
 const podeSalvar = location.origin === enderecoLocal || estaNoGitHubPages;
 const chaveColecao = estaNoGitHubPages ? `manga-backlog:colecao:${pastaPublicada}` : "manga-backlog:colecao";
+const chaveConferencia = estaNoGitHubPages ? `manga-backlog:conferencia:${pastaPublicada}` : "manga-backlog:conferencia";
 let importacaoAtual = 0;
 let colecaoSalva = null;
 let colecaoEmPrevia = null;
@@ -67,6 +68,7 @@ const capasIndisponiveis = new Map();
 const cadastroAssistido = configurarCadastroAssistido();
 configurarBackup();
 const seletorDeCapa = configurarSeletorDeCapa();
+const conferidor = configurarConferencia();
 
 modoLista.addEventListener("click", () => alterarVisualizacao(false));
 modoCapas.addEventListener("click", () => alterarVisualizacao(true));
@@ -151,6 +153,7 @@ arquivo.addEventListener("change", async () => {
       importando = false;
       atualizarBotaoAdicionar();
       seletorDeCapa.atualizarPendencias();
+      conferidor.atualizar();
     }
   }
 });
@@ -218,6 +221,9 @@ function validarColecao(colecao) {
         throw falha("fonte de cadastro inválida.");
       }
     }
+    if (Object.hasOwn(manga, "conferencia") && !conferenciaValida(manga.conferencia)) {
+      throw falha("conferência de volumes e capítulos inválida.");
+    }
     if (Object.hasOwn(manga, "capa") && !urlCapaPublicada(manga.capa)) {
       throw falha("endereço de capa inválido.");
     }
@@ -241,6 +247,10 @@ function lerBackup(conteudo) {
 /** @param {unknown} falha */
 function mensagemDeValidacaoDaColecao(falha) {
   if (falha instanceof SyntaxError) return "O conteúdo não é um JSON válido.";
+  // Um servidor aberto antes de uma atualização não entrega os arquivos que ela acrescentou.
+  if (falha instanceof ReferenceError) {
+    return "Uma parte do app não carregou. Feche a janela do Manga Backlog, abra o app de novo e recarregue a página.";
+  }
   return falha instanceof Error ? falha.message : "Não foi possível validar os dados.";
 }
 
@@ -707,7 +717,7 @@ async function buscarObrasKitsu(termo, sinal) {
     credentials: "omit",
     referrerPolicy: "no-referrer",
   });
-  if (!resposta.ok) throw new Error("Fonte indisponível");
+  if (!resposta.ok) throw Object.assign(new Error("Fonte indisponível"), { resposta });
   const dados = await resposta.json();
   if (!Array.isArray(dados.data)) throw new Error("Resposta inválida");
   const exata = (obra) => obra.type === "manga" && !!tituloCorrespondente(obra, termo);
@@ -1052,6 +1062,279 @@ function configurarSeletorDeCapa() {
   };
 }
 
+/**
+ * Grava os resultados de um lote. Relê a coleção, que pode ter mudado durante a consulta, e só altera `conferencia`.
+ * @param {{id: string, titulo: string}[]} consultadas @param {Map<string, Record<string, any>>} contagens
+ * @param {string} consultadaEm @returns {Record<string, any>[]} obras gravadas; as removidas nesse meio-tempo ficam de fora
+ */
+function gravarConferencias(consultadas, contagens, consultadaEm) {
+  const colecao = lerColecaoSalva();
+  if (colecao?.versao !== 2) return [];
+  const obras = consultadas.flatMap(({ id, titulo }) => contagens.has(id)
+    ? colecao.mangas.filter((manga) => manga.id === id && manga.titulo === titulo) : []);
+  if (!obras.length) return [];
+  for (const obra of obras) obra.conferencia = conferirObra(obra, contagens.get(obra.id), consultadaEm);
+  colecaoSalva = gravarColecao(colecao);
+  return obras;
+}
+
+/**
+ * Conferência de volumes e capítulos: autorização, fila de consultas e diálogo. Nenhum título sai do app antes da
+ * autorização, que fica guardada fora da coleção e do backup.
+ */
+function configurarConferencia() {
+  const abrir = document.querySelector("#conferir-contagens");
+  const andamento = document.querySelector("#progresso-contagens");
+  const dialogo = document.querySelector("#dialog-contagens");
+  const dialogoBackup = document.querySelector("#dialog-backup");
+  const explicacao = document.querySelector("#explicacao-contagens");
+  const estado = document.querySelector("#estado-contagens");
+  const tituloLista = document.querySelector("#titulo-a-revisar");
+  const lista = document.querySelector("#obras-a-revisar");
+  const erroDialogo = document.querySelector("#erro-contagens");
+  const iniciar = document.querySelector("#iniciar-contagens");
+  const desligar = document.querySelector("#desligar-contagens");
+  const fechar = document.querySelector("#fechar-contagens");
+  const minuto = 60 * 1000;
+  const obrasPorLote = 25;
+  /** Obras que uma fonte recusou; só voltam à fila com um clique ou ao reabrir o app. */
+  const recusadas = new Set();
+  let lote = null;
+  let retomada;
+  let tentativas = 0;
+
+  /** @returns {{autorizadaEm: string, retomarEm?: number} | null} */
+  function lerAutorizacao() {
+    try {
+      const dados = JSON.parse(localStorage.getItem(chaveConferencia));
+      return typeof dados?.autorizadaEm === "string" ? dados : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** @returns {number} ms da pausa que uma fonte pediu; zero ou menos quando já passou */
+  function pausaPedida() {
+    return Math.min((lerAutorizacao()?.retomarEm ?? 0) - Date.now(), 24 * 60 * minuto);
+  }
+
+  const horario = (ms) => new Date(ms).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+
+  /** @returns {Record<string, any>[]} obras a conferir na coleção salva; primeiro as que nunca foram conferidas */
+  function pendentes() {
+    const colecao = lerColecaoSalva();
+    if (colecao?.versao !== 2) return [];
+    const obras = colecao.mangas.filter((manga) => !recusadas.has(manga.id) && precisaConferir(manga, Date.now()));
+    return [...obras.filter((manga) => !manga.conferencia), ...obras.filter((manga) => manga.conferencia)];
+  }
+
+  /** @returns {string} quantidade de obras por marca, em volumes e em capítulos */
+  function descreverMarcas() {
+    return ["volume", "capitulo"].map((unidade) => {
+      const quantidades = new Map([["conferido", 0], ["a revisar", 0], ["não conferido", 0]]);
+      for (const manga of catalogo) {
+        const marca = manga.conferencia ? marcaDaContagem(manga, unidade) || "definido por você" : "sem conferência";
+        quantidades.set(marca, (quantidades.get(marca) ?? 0) + 1);
+      }
+      const textos = [...quantidades].map(([marca, quantidade]) => `${marca} ${quantidade}`);
+      return `${unidade === "volume" ? "Volumes" : "Capítulos"}: ${textos.join(" · ")}.`;
+    }).join(" ");
+  }
+
+  /** @param {string} texto @param {boolean} [trabalhando] adia o aviso do leitor de tela até o texto final */
+  function informar(texto, trabalhando = false) {
+    andamento.setAttribute("aria-busy", String(trabalhando));
+    andamento.hidden = false;
+    andamento.textContent = texto;
+    if (dialogo.open) preencherDialogo();
+  }
+
+  /** @param {AbortSignal} sinal */
+  async function conferirLotes(sinal) {
+    // Outra aba pode ter conferido a coleção enquanto esta aguardava a vez.
+    const consultaVisivel = new Map(catalogo.map((manga) => [manga.id, manga.conferencia?.consultadaEm]));
+    atualizarContagensVisiveis((lerColecaoSalva()?.mangas ?? [])
+      .filter((manga) => manga.conferencia && consultaVisivel.get(manga.id) !== manga.conferencia.consultadaEm));
+    let feitas = 0;
+    for (let obras = pendentes(); obras.length; obras = pendentes()) {
+      if (!lerAutorizacao()) {
+        informar("Conferência automática desligada em outra aba.");
+        return;
+      }
+      const parte = obras.slice(0, obrasPorLote);
+      const total = feitas + obras.length;
+      let consultadas = 0;
+      const mostrarAndamento = () => informar(`Conferindo volumes e capítulos: ${feitas + consultadas} de ${total} obras.`, true);
+      mostrarAndamento();
+      let contagens;
+      try {
+        contagens = await consultarContagens(parte, sinal, () => {
+          consultadas += 1;
+          mostrarAndamento();
+        });
+      } catch (falha) {
+        sinal.throwIfAborted();
+        adiar(falha);
+        return;
+      }
+      const consultadaEm = new Date().toISOString();
+      for (const { id } of parte) if (!contagens.has(id)) recusadas.add(id);
+      // A importação e a restauração conferem se a coleção salva mudou; a gravação espera a pessoa terminar.
+      while (!podeGerenciarColecao() || dialogoBackup.open) await pausar(500, sinal);
+      const gravadas = gravarConferencias(parte, contagens, consultadaEm);
+      tentativas = 0;
+      feitas += gravadas.length;
+      atualizarContagensVisiveis(gravadas);
+      atualizar();
+    }
+    informar(["Conferência concluída.", descreverMarcas(),
+      recusadas.size ? `Obras sem resposta das fontes: ${recusadas.size}. Elas voltam à fila quando o app for reaberto.` : "",
+      catalogo.some((manga) => contagensARevisar(manga).length) ? "Abra Conferir volumes e capítulos para ver as obras a revisar." : "",
+    ].filter(Boolean).join(" "));
+  }
+
+  /** @param {any} falha para e marca a próxima tentativa, sem perder os lotes já gravados */
+  function adiar(falha) {
+    tentativas += 1;
+    const agora = Date.now();
+    const espera = Math.max(esperaDepoisDaFalha(falha), minuto * 5 ** (tentativas - 1));
+    const autorizacao = lerAutorizacao();
+    if (falha.resposta && autorizacao) {
+      try {
+        localStorage.setItem(chaveConferencia, JSON.stringify({ ...autorizacao, retomarEm: agora + espera }));
+      } catch {
+        // Sem espaço para guardar a pausa, ela vale enquanto o app estiver aberto.
+      }
+    }
+    const automatica = tentativas <= 3;
+    if (automatica) retomada = setTimeout(conferir, espera);
+    informar("As fontes não responderam. O que já foi conferido está salvo. "
+      + (automatica ? `Nova tentativa às ${horario(agora + espera)}.` : "A conferência continua quando você reabrir o app ou usar Conferir agora."));
+  }
+
+  async function conferir() {
+    if (lote || !lerAutorizacao()) return;
+    const controle = new AbortController();
+    lote = controle;
+    clearTimeout(retomada);
+    try {
+      if (!pendentes().length) return;
+      informar("Conferindo volumes e capítulos…", true);
+      // A trava deixa uma aba por vez consultar as fontes; as outras aguardam.
+      const conferirUmaVez = () => conferirLotes(controle.signal);
+      await (navigator.locks ? navigator.locks.request(chaveConferencia, { signal: controle.signal }, conferirUmaVez) : conferirUmaVez());
+    } catch {
+      informar(controle.signal.aborted ? "Conferência automática desligada. Os números já conferidos continuam na coleção."
+        : "Não foi possível ler ou gravar a coleção neste navegador. A conferência parou, e os dados salvos foram mantidos.");
+    } finally {
+      lote = null;
+      atualizar();
+    }
+  }
+
+  /** Depois da autorização, confere sozinha o que falta sempre que a coleção é aberta ou muda. */
+  function continuar() {
+    atualizar();
+    clearTimeout(retomada);
+    const pausa = pausaPedida();
+    if (pausa > 0) retomada = setTimeout(conferir, pausa);
+    else conferir();
+  }
+
+  function atualizar() {
+    const obras = catalogoEditavel && podeGerenciarColecao() ? catalogo : [];
+    const aRevisar = obras.filter((manga) => contagensARevisar(manga).length).length;
+    abrir.hidden = !obras.length;
+    abrir.textContent = "Conferir volumes e capítulos" + (aRevisar ? ` (${aRevisar} a revisar)` : "");
+    if (dialogo.open) preencherDialogo();
+  }
+
+  /** @param {Record<string, any>} manga */
+  function criarItemARevisar(manga) {
+    const item = document.createElement("li");
+    item.dataset.id = manga.id;
+    const texto = criarTexto("span", manga.titulo);
+    texto.append(criarTexto("small", contagensARevisar(manga).map(campoDaUnidade).join(" e ").replace("capitulos", "capítulos")));
+    const botao = criarBotao("", () => {
+      dialogo.close();
+      abrirDetalhes(manga, abrir);
+      detalhesObra.querySelector(".revisao-contagens h3")?.focus();
+    });
+    botao.append(texto);
+    item.append(botao);
+    return item;
+  }
+
+  function preencherDialogo() {
+    const ligada = !!lerAutorizacao();
+    explicacao.textContent = ligada
+      ? "A conferência automática está ligada. O app confere sozinho as obras novas e, a cada 30 dias, as que ainda podem mudar. Só os títulos vão para a Kitsu e a Wikipédia em inglês."
+      : "Os títulos da sua coleção irão para a Kitsu e a Wikipédia em inglês; nada mais é enviado. Depois da primeira vez, o app confere sozinho as obras novas e, a cada 30 dias, as que ainda podem mudar.";
+    const quantidades = catalogo.some((manga) => manga.conferencia) ? descreverMarcas() : "";
+    estado.textContent = lote ? andamento.textContent : quantidades;
+    let faltam = recusadas.size > 0;
+    try {
+      faltam ||= pendentes().length > 0;
+    } catch {
+      faltam = false;
+    }
+    iniciar.textContent = ligada ? "Conferir agora" : "Autorizar e conferir";
+    iniciar.hidden = ligada && (!!lote || !faltam);
+    desligar.hidden = !ligada;
+
+    const obras = catalogo.filter((manga) => contagensARevisar(manga).length);
+    tituloLista.hidden = lista.hidden = !obras.length;
+    const chave = obras.map((manga) => `${manga.id} ${contagensARevisar(manga)}`).join();
+    if (chave === lista.dataset.mostradas) return;
+    lista.dataset.mostradas = chave;
+    const emFoco = lista.contains(document.activeElement) ? document.activeElement.closest("li").dataset.id : null;
+    lista.replaceChildren(...obras.map(criarItemARevisar));
+    if (emFoco) ([...lista.children].find((item) => item.dataset.id === emFoco)?.firstElementChild ?? fechar).focus();
+  }
+
+  abrir.addEventListener("click", () => {
+    erroDialogo.textContent = "";
+    delete lista.dataset.mostradas;
+    preencherDialogo();
+    dialogo.showModal();
+  });
+  fechar.addEventListener("click", () => dialogo.close());
+  desligar.addEventListener("click", () => {
+    clearTimeout(retomada);
+    try {
+      localStorage.removeItem(chaveConferencia);
+    } catch {
+      erroDialogo.textContent = "Não foi possível desligar neste navegador. Tente novamente.";
+      return;
+    }
+    lote?.abort();
+    informar("Conferência automática desligada. Os números já conferidos continuam na coleção.");
+    fechar.focus();
+  });
+  document.querySelector("#form-contagens").addEventListener("submit", (evento) => {
+    evento.preventDefault();
+    erroDialogo.textContent = "";
+    if (!lerAutorizacao()) {
+      try {
+        localStorage.setItem(chaveConferencia, JSON.stringify({ autorizadaEm: new Date().toISOString() }));
+      } catch {
+        erroDialogo.textContent = "Não foi possível guardar a autorização neste navegador. Nenhum título foi enviado.";
+        return;
+      }
+    }
+    const pausa = pausaPedida();
+    if (pausa > 0) {
+      erroDialogo.textContent = `Uma das fontes pediu uma pausa. A conferência continua às ${horario(Date.now() + pausa)}.`;
+      return;
+    }
+    tentativas = 0;
+    recusadas.clear();
+    dialogo.close();
+    conferir();
+  });
+  return { atualizar, continuar };
+}
+
 function descreverConsultaManga(consulta) {
   const formatar = (valor) => new Date(valor).toLocaleString("pt-BR");
   const fonte = `Fonte consultada: ${consulta.provedor ?? "Jikan (MyAnimeList)"} · ${formatar(consulta.consultadaEm)}.`;
@@ -1131,6 +1414,7 @@ function mostrarCatalogo(mangas, titulo, podeEditar = false, preservarFiltros = 
   seletorDeCapa.atualizarPendencias();
   if (preservarFiltros) atualizarCatalogo();
   else limparFiltros();
+  conferidor.continuar();
 }
 
 function alterarVisualizacao(capas) {
@@ -1188,21 +1472,34 @@ function mostrarLeiturasAtuais() {
     item.dataset.id = manga.id;
     const abrir = criarBotao(manga.titulo, () => abrirDetalhes(manga, abrir), "titulo-entrada");
     const ficha = document.createElement("div");
-    ficha.append(resumoProgresso(manga, false));
-    const barra = barraProgresso(dadosDeProgresso(manga).percentual);
-    if (barra) ficha.append(barra);
-    const rapido = criarAvancoRapido(manga);
-    if (rapido) ficha.append(rapido);
     ficha.append(criarBotao("Editar progresso", (evento) => {
       abrirEditorProgresso(manga, evento.currentTarget).valor.focus();
     }, "editar-atalho"));
     const estado = criarTexto("p", "", "estado-leitura");
     estado.setAttribute("role", "status");
     item.append(miniaturaDaObra(manga), abrir, ficha, estado);
-    const restante = criarRestanteDaLeitura(manga);
-    if (restante) item.append(restante);
+    preencherCartao(item, manga);
     return item;
   }));
+}
+
+/**
+ * Escreve no cartão o que depende dos totais. Serve também para atualizá-lo: o botão em foco não é recriado.
+ * @param {HTMLElement} item @param {Record<string, any>} manga
+ */
+function preencherCartao(item, manga) {
+  for (const antigo of item.querySelectorAll(".resumo-progresso, progress, .restante-atual")) antigo.remove();
+  const editar = item.querySelector(".editar-atalho");
+  let rapido = item.querySelector("[data-avanco]");
+  if (!rapido || rapido !== document.activeElement) {
+    rapido?.remove();
+    rapido = criarAvancoRapido(manga);
+    if (rapido) editar.before(rapido);
+  }
+  const barra = barraProgresso(dadosDeProgresso(manga).percentual);
+  (rapido ?? editar).before(resumoProgresso(manga, false), ...(barra ? [barra] : []));
+  const restante = criarRestanteDaLeitura(manga);
+  if (restante) item.append(restante);
 }
 
 /**
@@ -1221,10 +1518,10 @@ function abrirEditorProgresso(manga, origem) {
  * @param {Record<string, any>} manga @returns {HTMLElement | null} nulo sem progresso registrado
  */
 function criarRestanteDaLeitura(manga) {
-  const { quantidades, tempos, revisarTempo } = restanteDaLeitura(manga);
+  const { quantidades, tempos, marcaDoTotal, revisarTempo } = restanteDaLeitura(manga);
   if (!quantidades.length) return null;
   const bloco = criarTexto("div", "", "restante-atual");
-  for (const [linhas, marca] of [[quantidades, ""], [tempos, revisarTempo && "a revisar"]]) {
+  for (const [linhas, marca] of [[quantidades, marcaDoTotal], [tempos, revisarTempo && "a revisar"]]) {
     if (!linhas.length) continue;
     const grupo = document.createElement("div");
     grupo.append(...linhas.map((linha, indice) => criarTextoComMarca("p", linha, indice ? "" : marca)));
@@ -1315,6 +1612,7 @@ function atualizarObraVisivel(obra) {
   atualizarResumo();
   atualizarCatalogo();
   seletorDeCapa.atualizarPendencias();
+  conferidor.atualizar();
   const origemLeitura = origemDetalhes?.closest(".leitura-atual")?.dataset.id;
   mostrarLeiturasAtuais();
   if (origemLeitura) {
@@ -1390,27 +1688,13 @@ function renderizarDetalhes() {
     if (rapido) acoes.append(rapido);
     if (situacaoAtual(manga) !== "Já li") {
       const editor = document.createElement("details");
-      editor.append(criarTexto("summary", "Editar progresso"), criarEditorProgresso(manga, indicadores));
+      editor.append(criarTexto("summary", "Editar progresso"), criarEditorProgresso(manga));
       detalhesObra.append(acoes, editor);
     }
     detalhesObra.append(criarEditorLeitura(manga));
   }
 
-  const publicacao = publicacoes[classificarPublicacao(manga.publicacao)]?.rotulo;
-  const metadados = [
-    ["Publicação", publicacao], ["Capítulos", manga.capitulos], ["Volumes", manga.volumes],
-    ["Gênero", manga.generos], ["Tempo total estimado", manga.tempo],
-    ["Início da leitura", dataInicio(manga) && exibirData(dataInicio(manga))],
-    ["Conclusão", dataIso(manga.conclusao) && exibirData(dataIso(manga.conclusao))],
-  ].filter(([, valor]) => valor);
-  const notas = [["Nota de início da V2", manga.inicio], ["Nota de conclusão da V2", manga.conclusao]]
-    .filter(([, valor]) => typeof valor === "string" && valor.trim() && !dataIso(valor));
-  if (metadados.length || notas.length) {
-    const fichaTecnica = document.createElement("dl");
-    fichaTecnica.className = "metadados-obra";
-    for (const [nome, valor] of [...metadados, ...notas]) fichaTecnica.append(criarTexto("dt", nome), criarTexto("dd", valor));
-    detalhesObra.append(criarTexto("h3", "Sobre a obra"), fichaTecnica);
-  }
+  detalhesObra.append(criarDadosDaObra(manga));
   const capaLocal = localizarCapa(manga.titulo);
   if (!manga.capa && capaLocal?.revisao) detalhesObra.append(criarTexto("p", capaLocal.revisao, "capa-revisao"));
   if (manga.edicaoCapa && /^https:\/\/openlibrary\.org\/books\/OL\d+M$/.test(manga.edicaoCapa.fonte)) {
@@ -1429,6 +1713,176 @@ function renderizarDetalhes() {
     );
     detalhesObra.append(criarEditorInicio(manga), acoes);
   }
+}
+
+/**
+ * Trecho dos detalhes que a conferência atualiza sozinho, sem refazer os editores.
+ * @param {Record<string, any>} manga @returns {HTMLElement}
+ */
+function criarDadosDaObra(manga) {
+  const bloco = criarTexto("div", "", "dados-obra");
+  if (catalogoEditavel) bloco.append(...contagensARevisar(manga).map((unidade) => criarRevisaoDoTotal(manga, unidade)));
+  const publicacao = publicacoes[classificarPublicacao(manga.publicacao)]?.rotulo;
+  const metadados = [
+    ["Publicação", publicacao], ...linhasDasContagens(manga),
+    ["Gênero", manga.generos], ["Tempo total estimado", manga.tempo],
+    ["Início da leitura", dataInicio(manga) && exibirData(dataInicio(manga))],
+    ["Conclusão", dataIso(manga.conclusao) && exibirData(dataIso(manga.conclusao))],
+  ].filter(([, valor]) => valor);
+  const notas = [["Nota de início da V2", manga.inicio], ["Nota de conclusão da V2", manga.conclusao]]
+    .filter(([, valor]) => typeof valor === "string" && valor.trim() && !dataIso(valor));
+  if (metadados.length || notas.length) {
+    const fichaTecnica = document.createElement("dl");
+    fichaTecnica.className = "metadados-obra";
+    for (const [nome, valor, marca] of [...metadados, ...notas]) {
+      fichaTecnica.append(criarTexto("dt", nome), criarTextoComMarca("dd", valor, marca));
+    }
+    bloco.append(criarTexto("h3", "Sobre a obra"), fichaTecnica);
+  }
+  if (manga.conferencia) bloco.append(criarFonteDasContagens(manga.conferencia));
+  return bloco;
+}
+
+/**
+ * Volumes e capítulos dos detalhes: o total em uso, a edição e, se for diferente, o número da coleção.
+ * @param {Record<string, any>} manga @returns {string[][]} rótulo, valor e marca
+ */
+function linhasDasContagens(manga) {
+  if (!manga.conferencia) return [["Capítulos", manga.capitulos], ["Volumes", manga.volumes]];
+  const { completa, japoneses, americanos, livros } = manga.conferencia.contagens;
+  const edicoes = { japonesa: "edição japonesa", americana: "edição americana", reunida: "livros da edição americana" };
+  /** @type {string[][]} */
+  const linhas = [];
+  /** @type {string[][]} */
+  const daColecao = [];
+  for (const unidade of unidadesProgresso) {
+    const campo = campoDaUnidade(unidade);
+    const rotulo = unidade === "volume" ? "Volumes" : "Capítulos";
+    const total = totalParaCalculo(manga, unidade);
+    const { edicao, escolhido } = contagemEmVigor(manga, unidade) ?? {};
+    const manual = !!manga.totaisParaCalculo?.[unidade];
+    const extras = !manual && unidade === "capitulo" && total === manga.conferencia.contagens.ultimoCapitulo
+      ? capitulosExtras(manga.conferencia.contagens) : 0;
+    const texto = total === null ? manga[campo]?.trim() || "Sem número" : [
+      total + (completa === false && !manual ? " lançados até agora" : "") + (extras ? `, mais ${extras} extras` : ""),
+      !manual && edicao && edicoes[edicao],
+      manual ? "definido por você" : escolhido && "escolhido por você",
+    ].filter(Boolean).join(", ");
+    linhas.push([rotulo, texto, marcaDaContagem(manga, unidade)]);
+    if (total !== null && manga[campo]?.trim() && inteiroPositivo(manga[campo]) !== total) {
+      daColecao.push([`${rotulo} na coleção`, manga[campo]]);
+    }
+  }
+  const emUso = contagemEmVigor(manga, "volume")?.edicao;
+  if (livros !== null) {
+    linhas.push(["Edição americana", `${livros} livros, que reúnem os volumes 1 a ${americanos}`]);
+  } else if (americanos !== null && emUso !== "americana") {
+    linhas.push(["Edição americana", `${americanos} de ${japoneses} volumes`]);
+  }
+  if (emUso === "americana" && japoneses !== americanos) linhas.push(["Edição japonesa", `${japoneses} volumes`]);
+  return [...linhas, ...daColecao];
+}
+
+/** @param {{consultadaEm: string, contagens: Record<string, any>}} conferencia @returns {HTMLElement} data e origem dos números */
+function criarFonteDasContagens({ consultadaEm, contagens }) {
+  const linha = criarTexto("p", `Volumes e capítulos consultados em ${new Date(consultadaEm).toLocaleDateString("pt-BR")}`, "generos");
+  const daKitsu = contagens.kitsuVolumes !== null || contagens.kitsuCapitulos !== null;
+  if (contagens.pagina) {
+    const link = criarTexto("a", `Wikipédia: ${contagens.pagina}`);
+    link.href = `https://en.wikipedia.org/wiki/${encodeURIComponent(contagens.pagina.replaceAll(" ", "_"))}`;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    linha.append(" · ", link, daKitsu ? " e Kitsu." : ".");
+  } else linha.append(daKitsu ? " · Kitsu. A Wikipédia em inglês não tem a ficha desta obra." : ". As fontes não têm os números desta obra.");
+  return linha;
+}
+
+/**
+ * Pergunta mostrada quando os números não batem ou quando uma proteção impediu a troca.
+ * @param {Record<string, any>} manga @param {"volume" | "capitulo"} unidade @returns {HTMLElement}
+ */
+function criarRevisaoDoTotal(manga, unidade) {
+  const naColecao = manga[campoDaUnidade(unidade)]?.trim();
+  const opcoes = opcoesDeTotal(manga, unidade);
+  const bloco = criarTexto("section", "", "revisao-contagens");
+  const titulo = criarTexto("h3", unidade === "volume" ? "Volumes a revisar" : "Capítulos a revisar");
+  titulo.tabIndex = -1;
+  const lista = document.createElement("ul");
+  if (naColecao) lista.append(criarTexto("li", `Na sua coleção: ${naColecao}`));
+  lista.append(...numerosDasFontes(manga, unidade).map(({ total, origem }) => criarTexto("li", `${origem}: ${total}`)));
+  const erro = criarTexto("p", "");
+  erro.setAttribute("role", "alert");
+  const acoes = criarTexto("div", "", "acoes-dialogo");
+  acoes.append(...opcoes.map(({ total, texto }) => criarBotao(texto, () => {
+    erro.textContent = salvarEscolha(manga, unidade, total);
+  })));
+  let pergunta = "Os números não batem. Qual vale para esta obra?";
+  if (!opcoes.length) {
+    pergunta = "Seu progresso passou destes números. Se ele estiver certo, informe o total em Editar progresso."
+      + (manga.conferencia.contagens.completa ? "" : " Com a conferência automática ligada, o app consulta as fontes de novo a partir de amanhã.");
+  }
+  bloco.append(titulo, criarTexto("p", pergunta), lista, erro, acoes);
+  return bloco;
+}
+
+/** @param {Record<string, any>} manga @returns {("volume" | "capitulo")[]} unidades que pedem uma escolha da pessoa */
+function contagensARevisar(manga) {
+  return unidadesProgresso.filter((unidade) => marcaDaContagem(manga, unidade) === "a revisar");
+}
+
+/**
+ * @param {Record<string, any>} manga @param {"volume" | "capitulo"} unidade
+ * @param {number | null} total nulo mantém o número da coleção @returns {string} motivo da falha; vazio quando a escolha foi salva
+ */
+function salvarEscolha(manga, unidade, total) {
+  let obra;
+  try {
+    obra = editarObraSalva(manga.id, (atual) => escolherTotal(atual, unidade, total));
+  } catch (falha) {
+    return falha.message;
+  }
+  atualizarContagensVisiveis([obra]);
+  conferidor.atualizar();
+  detalhesObra.querySelector("[data-estado-detalhes]").textContent = "Escolha salva.";
+  return "";
+}
+
+/**
+ * Mostra os totais novos sem recriar botões em foco nem editores: nada do que está sendo digitado se perde.
+ * @param {Record<string, any>[]} obras já gravadas
+ */
+function atualizarContagensVisiveis(obras) {
+  for (const { id, conferencia } of obras) {
+    const manga = catalogo.find((item) => item.id && item.id === id);
+    if (!manga) continue;
+    // Os botões da tela guardam este mesmo objeto; por isso ele é alterado, e não trocado.
+    manga.conferencia = conferencia;
+    const entrada = [...titulos.children].find((item) => item.dataset.id === id);
+    entrada?.querySelector(".resumo-progresso").replaceWith(resumoProgresso(manga));
+    const cartao = [...leiturasAtuais.children].find((item) => item.dataset.id === id);
+    if (cartao) preencherCartao(cartao, manga);
+    if (obraAberta?.id === id) atualizarTotaisNosDetalhes(manga);
+  }
+}
+
+/** @param {Record<string, any>} manga a obra aberta nos detalhes */
+function atualizarTotaisNosDetalhes(manga) {
+  mostrarRestante(manga, {
+    leitura: detalhesObra.querySelector(".restante-leitura"), tempo: detalhesObra.querySelector(".tempo-restante"),
+  });
+  const avanco = detalhesObra.querySelector(".avanco-detalhes");
+  if (avanco && !avanco.contains(document.activeElement)) {
+    const rapido = criarAvancoRapido(manga);
+    avanco.replaceChildren(...(rapido ? [rapido] : []));
+  }
+  const dados = detalhesObra.querySelector(".dados-obra");
+  const emFoco = dados.contains(document.activeElement) ? document.activeElement : null;
+  const novos = criarDadosDaObra(manga);
+  dados.replaceWith(novos);
+  if (!emFoco) return;
+  // Depois de uma escolha, o botão usado não existe mais; o foco segue para a próxima pergunta.
+  const mesmo = [...novos.querySelectorAll("h3, button, a")].find((item) => item.isEqualNode(emFoco));
+  (mesmo ?? novos.querySelector(".revisao-contagens h3") ?? detalhesObra.querySelector("h2")).focus({ preventScroll: true });
 }
 
 function dataIso(valor) {
@@ -1509,7 +1963,7 @@ function criarEditorLeitura(manga) {
   return formulario;
 }
 
-function criarEditorProgresso(manga, indicadores) {
+function criarEditorProgresso(manga) {
   const formulario = editorProgresso.content.firstElementChild.cloneNode(true);
   formulario.setAttribute("aria-label", `Progresso de ${manga.titulo}`);
   const unidade = formulario.elements.unidade;
@@ -1555,7 +2009,7 @@ function criarEditorProgresso(manga, indicadores) {
       novoTotal = inteiroPositivo(total.value);
       if (!total.validity.valid || (total.value && novoTotal === null)) {
         total.setAttribute("aria-invalid", "true");
-        aviso.textContent = "Informe um total inteiro maior que zero ou deixe em branco para usar o total importado.";
+        aviso.textContent = "Informe um total inteiro maior que zero ou deixe em branco para usar o total conferido ou o da coleção.";
         return;
       }
     } else {
@@ -1589,10 +2043,8 @@ function criarEditorProgresso(manga, indicadores) {
     if (salvarTotal) preencherTotal();
     else valor.value = registro.progresso.valor.replace(".", ",");
     atual.textContent = rotuloRegistroProgresso(registro.progresso);
-    mostrarRestante(registro, indicadores);
     atualizarObraVisivel(registro);
-    const avanco = criarAvancoRapido(registro);
-    detalhesObra.querySelector(".avanco-detalhes").replaceChildren(...(avanco ? [avanco] : []));
+    atualizarTotaisNosDetalhes(registro);
     aviso.textContent = salvarTotal
       ? (novoTotal ? "Total para cálculo salvo." : "Total manual removido.")
       : "Progresso salvo.";
@@ -1617,23 +2069,17 @@ function progressoValido(unidade, valor) {
   return formato.test(valor) && Number(valor) > 0 && Number(valor) <= Number.MAX_SAFE_INTEGER;
 }
 
-function inteiroPositivo(valor) {
-  const texto = String(valor ?? "").trim();
-  const numero = Number(texto);
-  return /^\d+$/.test(texto) && Number.isSafeInteger(numero) && numero > 0 ? numero : null;
-}
-
 function rotuloRegistroProgresso(progresso) {
   if (!progresso) return "Não registrado";
   return `${progresso.unidade === "capitulo" ? "Capítulo" : "Volume"} ${progresso.valor.replace(".", ",")} registrado`;
 }
 
 /**
- * Total exato da unidade; o ajuste manual prevalece sobre o importado.
+ * Total exato da unidade: o manual, o conferido nas fontes ou o da coleção, nesta ordem.
  * @param {Record<string, any>} manga @param {string} unidade @returns {number | null} nulo para "419+", "~65" ou ausente
  */
 function totalParaCalculo(manga, unidade) {
-  return inteiroPositivo(manga.totaisParaCalculo?.[unidade]?.total ?? (unidade === "capitulo" ? manga.capitulos : manga.volumes));
+  return inteiroPositivo(manga.totaisParaCalculo?.[unidade]?.total ?? contagemEmVigor(manga, unidade)?.total ?? manga[campoDaUnidade(unidade)]);
 }
 
 /** @param {Record<string, any>} manga @returns {number | null} só para o ritmo; aqui "419+" vale 419 e "~65" vale 65 */
@@ -1728,7 +2174,7 @@ function dadosDeProgresso(manga) {
   return dados;
 }
 
-/** @typedef {{quantidades: string[], tempos: string[], revisarTempo: boolean}} TextosDoCartao */
+/** @typedef {{quantidades: string[], tempos: string[], marcaDoTotal: string, revisarTempo: boolean}} TextosDoCartao */
 
 /**
  * Textos do cartão "Continuar lendo". A unidade registrada é exata; a outra é proporcional, marcada com "≈",
@@ -1738,7 +2184,10 @@ function dadosDeProgresso(manga) {
 function restanteDaLeitura(manga) {
   const { total, faltam, faixa, restante, tempo, motivoRevisao } = dadosDeProgresso(manga);
   /** @type {TextosDoCartao} */
-  const textos = { quantidades: restante ? [restante] : [], tempos: [], revisarTempo: !!motivoRevisao };
+  const textos = {
+    quantidades: restante ? [restante] : [], tempos: [],
+    marcaDoTotal: restante ? marcaDaContagem(manga, manga.progresso.unidade) : "", revisarTempo: !!motivoRevisao,
+  };
   if (!faltam) return textos;
 
   const { unidade } = manga.progresso;
@@ -1781,7 +2230,9 @@ function mostrarRestante(manga, indicadores) {
   indicadores.leitura.replaceChildren(leitura);
   const barra = barraProgresso(dados.percentual);
   if (barra) indicadores.leitura.append(criarTexto("p", barra.getAttribute("aria-label")), barra);
-  if (dados.restante) indicadores.leitura.append(criarTexto("p", dados.restante));
+  if (dados.restante) {
+    indicadores.leitura.append(criarTextoComMarca("p", dados.restante, marcaDaContagem(manga, manga.progresso.unidade)));
+  }
   indicadores.tempo.replaceChildren(criarTextoComMarca("span", dados.tempo, dados.motivoRevisao && "a revisar"));
   if (dados.motivoRevisao) indicadores.tempo.append(criarTexto("span", dados.motivoRevisao, "motivo-marca"));
 }
