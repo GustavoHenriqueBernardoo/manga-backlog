@@ -771,7 +771,7 @@ test("CA-12: a gravação relê a coleção e só altera a conferência", async 
 
 /**
  * Controlador da conferência numa página mínima, com o armazenamento em memória e as fontes simuladas.
- * @param {{mangas: Dados[], autorizada?: boolean, cheio?: boolean, kitsu?: Record<string, any>, falhasDaWiki?: any[], aoPedir?: (numero: number) => void}} opcoes
+ * @param {{mangas: Dados[], autorizada?: boolean, cheio?: boolean, kitsu?: Record<string, any>, wiki?: Record<string, string>, falhasDaWiki?: any[], aoPedir?: (numero: number) => void}} opcoes
  */
 function simularConferidor({ mangas, autorizada = false, cheio = false, aoPedir = () => {}, ...fontes }) {
   const { ambiente, pedidos, enviados, terminar } = simularFontes(fontes);
@@ -864,6 +864,31 @@ test("CA-10: nenhum título sai do app antes do clique; depois dele, a conferên
   app10.conferidor.continuar();
   await app10.terminar();
   assert.equal(app10.pedidos.length, total, "Sem pendência, nada é pedido.");
+});
+
+test("o resumo na página acompanha as escolhas feitas depois da conferência", async () => {
+  const mangas = [obra(undefined, { id: "Ensaio", titulo: "Ensaio", volumes: "5" })];
+  const { ambiente, conferidor, terminar, mensagem, pagina } = simularConferidor({
+    mangas, autorizada: true, kitsu: { Ensaio: { canonicalTitle: "Ensaio", volumeCount: 4 } }, wiki: { "Ensaio (manga)": fichaDeEnsaio },
+  });
+  conferidor.continuar();
+  await terminar();
+  assert.match(mensagem(), /^Conferência concluída\. Volumes: conferido 0 · a revisar 1 · .* Abra Conferir volumes e capítulos/);
+
+  ambiente.colecaoEmPrevia = { mangas: [] };
+  conferidor.atualizar();
+  assert.equal(pagina("#progresso-contagens").hidden, true, "A prévia de outra coleção não mostra o resumo desta.");
+  ambiente.colecaoEmPrevia = null;
+
+  ambiente.escolherTotal(mangas[0], "volume", null);
+  conferidor.atualizar();
+  assert.equal(pagina("#progresso-contagens").hidden, false);
+  assert.match(mensagem(), /^Conferência concluída\. Volumes: conferido 1 · a revisar 0 · /);
+  assert.doesNotMatch(mensagem(), /Abra Conferir/);
+
+  pagina("#desligar-contagens").acionar();
+  conferidor.atualizar();
+  assert.match(mensagem(), /^Conferência automática desligada/, "O resumo não apaga outro aviso.");
 });
 
 test("CA-12: falhas param a conferência sem perder o que já foi gravado", async (t) => {

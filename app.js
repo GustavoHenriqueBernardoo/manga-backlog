@@ -1102,6 +1102,8 @@ function configurarConferencia() {
   let lote = null;
   let retomada;
   let tentativas = 0;
+  /** O texto na página é o resumo do fim, que acompanha as escolhas e mudanças feitas depois. */
+  let comResumo = false;
 
   /** @returns {{autorizadaEm: string, retomarEm?: number} | null} */
   function lerAutorizacao() {
@@ -1141,8 +1143,17 @@ function configurarConferencia() {
     }).join(" ");
   }
 
+  /** @returns {string} quantidades por marca e onde achar as obras a revisar */
+  function descreverResumo() {
+    return ["Conferência concluída.", descreverMarcas(),
+      recusadas.size ? `Obras sem resposta das fontes: ${recusadas.size}. Elas voltam à fila quando o app for reaberto.` : "",
+      catalogo.some((manga) => contagensARevisar(manga).length) ? "Abra Conferir volumes e capítulos para ver as obras a revisar." : "",
+    ].filter(Boolean).join(" ");
+  }
+
   /** @param {string} texto @param {boolean} [trabalhando] adia o aviso do leitor de tela até o texto final */
   function informar(texto, trabalhando = false) {
+    comResumo = false;
     andamento.setAttribute("aria-busy", String(trabalhando));
     andamento.hidden = false;
     andamento.textContent = texto;
@@ -1187,10 +1198,8 @@ function configurarConferencia() {
       atualizarContagensVisiveis(gravadas);
       atualizar();
     }
-    informar(["Conferência concluída.", descreverMarcas(),
-      recusadas.size ? `Obras sem resposta das fontes: ${recusadas.size}. Elas voltam à fila quando o app for reaberto.` : "",
-      catalogo.some((manga) => contagensARevisar(manga).length) ? "Abra Conferir volumes e capítulos para ver as obras a revisar." : "",
-    ].filter(Boolean).join(" "));
+    informar(descreverResumo());
+    comResumo = true;
   }
 
   /** @param {any} falha para e marca a próxima tentativa, sem perder os lotes já gravados */
@@ -1246,6 +1255,12 @@ function configurarConferencia() {
     const aRevisar = obras.filter((manga) => contagensARevisar(manga).length).length;
     abrir.hidden = !obras.length;
     abrir.textContent = "Conferir volumes e capítulos" + (aRevisar ? ` (${aRevisar} a revisar)` : "");
+    if (comResumo) {
+      // Na prévia de uma importação, o resumo da coleção salva não se aplica.
+      andamento.hidden = !obras.length;
+      const resumo = descreverResumo();
+      if (obras.length && andamento.textContent !== resumo) andamento.textContent = resumo;
+    }
     if (dialogo.open) preencherDialogo();
   }
 
