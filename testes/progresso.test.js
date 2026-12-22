@@ -124,15 +124,18 @@ test("faixa de tempo escreve a unidade uma vez só quando ela é a mesma", async
     [11.6, 12.4, "12 min"],
     [0.2, 0.4, "menos de 1 min"],
     [0.2, 120, "menos de 1 min a 2 h"],
+    [72000, 90030, "1.200 h a 1.500 h 30"],
   ];
   for (const [minimo, maximo, texto] of casos) {
     await t.test(texto, () => assert.equal(app.faixaDeTempo(minimo, maximo), texto));
   }
 });
 
-test("catálogo e detalhes mantêm os textos de antes", () => {
+test("catálogo e detalhes escrevem o tempo como o cartão", () => {
   const { registro, restante, tempo } = app.dadosDeProgresso(porCapitulo("30"));
-  assert.deepEqual([registro, restante, tempo], ["Cap. 30 de 120", "Faltam 90 capítulos.", "18 h–22 h 30 min restantes (estimativa)"]);
+  assert.deepEqual([registro, restante, tempo], ["Cap. 30 de 120", "Faltam 90 capítulos.", "18 h a 22 h 30 restantes (estimativa)"]);
+  assert.equal(app.dadosDeProgresso(porVolume("2")).tempo, "20–25 h restantes (estimativa)");
+  assert.equal(app.dadosDeProgresso(porVolume("2", { publicacao: "Ongoing" })).tempo, "20–25 h para ficar em dia (estimativa)");
   const semConfirmar = app.dadosDeProgresso(porVolume("2", { totaisParaCalculo: undefined }));
   assert.equal(semConfirmar.tempo, "");
   assert.equal(semConfirmar.motivoTempo, "Para estimar o tempo, confirme no editor que o tempo total cobre as mesmas unidades.");

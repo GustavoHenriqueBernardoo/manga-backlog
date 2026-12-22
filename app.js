@@ -1714,17 +1714,8 @@ function dadosDeProgresso(manga) {
   }
   if (!dados.faixa) return dados;
 
-  const formatar = (horas) => {
-    const minutos = Math.round(horas * faltam / total * 60);
-    if (!Number.isSafeInteger(minutos)) return horas.toLocaleString("pt-BR") + " h";
-    if (minutos === 0) return "menos de 1 min";
-    const inteiras = Math.floor(minutos / 60);
-    const resto = minutos % 60;
-    return [inteiras && inteiras + " h", resto && resto + " min"].filter(Boolean).join(" ");
-  };
-  const minimo = formatar(faixa.minimo);
-  const maximo = formatar(faixa.maximo);
-  dados.tempo = (minimo === maximo ? maximo : minimo + "–" + maximo) + (publicado ? " para ficar em dia (estimativa)" : " restantes (estimativa)");
+  dados.tempo = faixaDeTempo(faixa.minimo * faltam / total * 60, faixa.maximo * faltam / total * 60)
+    + (publicado ? " para ficar em dia (estimativa)" : " restantes (estimativa)");
   return dados;
 }
 
@@ -1736,7 +1727,7 @@ function dadosDeProgresso(manga) {
  * @param {Record<string, any>} manga @returns {TextosDoCartao} listas vazias sem progresso registrado
  */
 function restanteDaLeitura(manga) {
-  const { total, faltam, publicado, faixa, restante, motivoTempo } = dadosDeProgresso(manga);
+  const { total, faltam, faixa, restante, tempo, motivoTempo } = dadosDeProgresso(manga);
   /** @type {TextosDoCartao} */
   const textos = { quantidades: restante ? [restante] : [], tempos: [], confirmarTempo: false };
   if (!faltam) return textos;
@@ -1756,11 +1747,8 @@ function restanteDaLeitura(manga) {
     textos.confirmarTempo = true;
     return textos;
   }
-  const tempoDe = (partes) => faixaDeTempo(faixa.minimo * partes / total * 60, faixa.maximo * partes / total * 60);
-  textos.tempos = [
-    tempoDe(faltam) + (publicado ? " para ficar em dia (estimativa)" : " restantes (estimativa)"),
-    tempoDe(1) + (unidade === "capitulo" ? " por capítulo" : " por volume"),
-  ];
+  const media = faixaDeTempo(faixa.minimo / total * 60, faixa.maximo / total * 60);
+  textos.tempos = [tempo, media + (unidade === "capitulo" ? " por capítulo" : " por volume")];
   return textos;
 }
 
@@ -1770,15 +1758,16 @@ function restanteDaLeitura(manga) {
  */
 function faixaDeTempo(minimo, maximo) {
   const [de, ate] = [Math.round(minimo), Math.round(maximo)];
+  const horas = (minutos) => Math.floor(minutos / 60).toLocaleString("pt-BR");
   const escrever = (minutos) => {
     if (minutos === 0) return "menos de 1 min";
     if (minutos < 60) return minutos + " min";
     const resto = minutos % 60;
-    return Math.floor(minutos / 60) + " h" + (resto ? " " + String(resto).padStart(2, "0") : "");
+    return horas(minutos) + " h" + (resto ? " " + String(resto).padStart(2, "0") : "");
   };
   if (de === ate) return escrever(ate);
   if (de > 0 && ate < 60) return de + "–" + ate + " min";
-  if (de > 0 && de % 60 === 0 && ate % 60 === 0) return de / 60 + "–" + ate / 60 + " h";
+  if (de > 0 && de % 60 === 0 && ate % 60 === 0) return horas(de) + "–" + horas(ate) + " h";
   return escrever(de) + " a " + escrever(ate);
 }
 
