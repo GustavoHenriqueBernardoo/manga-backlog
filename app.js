@@ -1163,11 +1163,16 @@ function seloLeitura(manga) {
   return selo;
 }
 
-function resumoProgresso(manga) {
+/**
+ * @param {Record<string, any>} manga
+ * @param {boolean} [comTempo] falso no cartão de leitura, que mostra o tempo restante à parte
+ * @returns {HTMLElement}
+ */
+function resumoProgresso(manga, comTempo = true) {
   const bloco = criarTexto("span", "", "resumo-progresso");
   const dados = dadosDeProgresso(manga);
   if (dados.registro) bloco.append(criarTexto("span", dados.registro));
-  if (dados.tempo) bloco.append(criarTexto("span", dados.tempo));
+  if (dados.tempo && comTempo) bloco.append(criarTexto("span", dados.tempo));
   else if (!dados.registro && manga.tempo && situacaoAtual(manga) !== "Já li") {
     bloco.append(criarTexto("span", manga.tempo + " estimadas"));
   }
@@ -1183,20 +1188,66 @@ function mostrarLeiturasAtuais() {
     item.dataset.id = manga.id;
     const abrir = criarBotao(manga.titulo, () => abrirDetalhes(manga, abrir), "titulo-entrada");
     const ficha = document.createElement("div");
-    ficha.append(abrir, resumoProgresso(manga));
+    ficha.append(resumoProgresso(manga, false));
     const barra = barraProgresso(dadosDeProgresso(manga).percentual);
     if (barra) ficha.append(barra);
     const rapido = criarAvancoRapido(manga);
     if (rapido) ficha.append(rapido);
     ficha.append(criarBotao("Editar progresso", (evento) => {
-      abrirDetalhes(manga, evento.currentTarget);
-      const editor = detalhesObra.querySelector("details:has(.editor-progresso)");
-      editor.open = true;
-      editor.querySelector("[name=valor]").focus();
+      abrirEditorProgresso(manga, evento.currentTarget).valor.focus();
     }, "editar-atalho"));
-    item.append(miniaturaDaObra(manga), ficha);
+    item.append(miniaturaDaObra(manga), abrir, ficha);
+    const restante = criarRestanteDaLeitura(manga);
+    if (restante) item.append(restante);
     return item;
   }));
+}
+
+/**
+ * @param {Record<string, any>} manga @param {HTMLElement} origem recebe o foco quando os detalhes fecharem
+ * @returns {Record<string, any>} campos do editor de progresso, já visível
+ */
+function abrirEditorProgresso(manga, origem) {
+  abrirDetalhes(manga, origem);
+  const formulario = detalhesObra.querySelector(".editor-progresso");
+  formulario.closest("details").open = true;
+  return formulario.elements;
+}
+
+/**
+ * Bloco do cartão com o que falta ler e o tempo estimado.
+ * @param {Record<string, any>} manga @returns {HTMLElement | null} nulo sem progresso registrado
+ */
+function criarRestanteDaLeitura(manga) {
+  const { quantidades, tempos, confirmarTempo } = restanteDaLeitura(manga);
+  if (!quantidades.length) return null;
+  const bloco = criarTexto("div", "", "restante-atual");
+  for (const linhas of [quantidades, tempos]) {
+    if (!linhas.length) continue;
+    const grupo = document.createElement("div");
+    grupo.append(...linhas.map((linha) => criarTexto("p", linha)));
+    bloco.append(grupo);
+  }
+  if (confirmarTempo) {
+    bloco.lastElementChild.append(criarBotao("Confirmar tempo", (evento) => {
+      pedirConfirmacaoDoTempo(manga, evento.currentTarget);
+    }, "editar-atalho"));
+  }
+  return bloco;
+}
+
+/**
+ * Leva à caixa que confirma se o tempo cobre o mesmo total, já preenchido. Só o editor grava.
+ * @param {Record<string, any>} manga @param {HTMLElement} origem recebe o foco quando os detalhes fecharem
+ */
+function pedirConfirmacaoDoTempo(manga, origem) {
+  const { total, mesmoEscopo } = abrirEditorProgresso(manga, origem);
+  total.value ||= dadosDeProgresso(manga).total;
+  total.dispatchEvent(new Event("input", { bubbles: true }));
+  mesmoEscopo.focus();
+  const aviso = mesmoEscopo.form.querySelector("[data-progresso-mensagem]");
+  aviso.textContent = "Para confirmar, marque a caixa acima e salve o total.";
+  aviso.scrollIntoView({ block: "nearest" });
 }
 
 function criarBotao(texto, acao, classe) {
@@ -1499,6 +1550,14 @@ function criarEditorProgresso(manga, indicadores) {
     rotuloEscopo.hidden = !total.value;
     if (!total.value) mesmoEscopo.checked = false;
   });
+  // Sem isto, Enter nesses campos acionaria o primeiro botão do formulário, "Salvar progresso".
+  for (const campo of [total, mesmoEscopo]) {
+    campo.addEventListener("keydown", (evento) => {
+      if (evento.key !== "Enter") return;
+      evento.preventDefault();
+      formulario.requestSubmit(formulario.querySelector("[value=total]"));
+    });
+  }
   formulario.addEventListener("input", () => {
     valor.removeAttribute("aria-invalid");
     total.removeAttribute("aria-invalid");
@@ -1582,21 +1641,52 @@ function rotuloRegistroProgresso(progresso) {
   return `${progresso.unidade === "capitulo" ? "Capítulo" : "Volume"} ${progresso.valor.replace(".", ",")} registrado`;
 }
 
+/**
+ * Total exato da unidade; o ajuste manual prevalece sobre o importado.
+ * @param {Record<string, any>} manga @param {string} unidade @returns {number | null} nulo para "419+", "~65" ou ausente
+ */
+function totalParaCalculo(manga, unidade) {
+  return inteiroPositivo(manga.totaisParaCalculo?.[unidade]?.total ?? (unidade === "capitulo" ? manga.capitulos : manga.volumes));
+}
+
+/** @param {number} quantidade @param {string} unidade @returns {string} */
+function contarUnidades(quantidade, unidade) {
+  const nome = unidade === "capitulo" ? "capítulo" : "volume";
+  return quantidade.toLocaleString("pt-BR", { maximumFractionDigits: 12 }) + " " + nome + (quantidade === 1 ? "" : "s");
+}
+
+/**
+ * @typedef {object} DadosDeProgresso
+ * @property {number | null} total total exato da unidade registrada
+ * @property {number | null} faltam unidades restantes; nulo sem total exato ou com progresso acima dele
+ * @property {boolean} publicado o total se refere só ao que já foi publicado
+ * @property {{minimo: number, maximo: number} | null} faixa horas da obra inteira, se ainda houver o que ler
+ * @property {number | null} percentual
+ * @property {string} registro
+ * @property {string} restante
+ * @property {string} tempo
+ * @property {string} motivoTempo preenchido quando falta confirmar que o tempo cobre o mesmo total
+ */
+
+/** @param {Record<string, any>} manga @returns {DadosDeProgresso} */
 function dadosDeProgresso(manga) {
   const progresso = manga.progresso;
-  const dados = { total: null, percentual: null, registro: "", restante: "", tempo: "", motivoTempo: "" };
+  /** @type {DadosDeProgresso} */
+  const dados = {
+    total: null, faltam: null, publicado: false, faixa: null, percentual: null, registro: "", restante: "", tempo: "", motivoTempo: "",
+  };
   if (!progressoValido(progresso?.unidade, progresso?.valor)) return dados;
 
   const capitulo = progresso.unidade === "capitulo";
   const unidade = capitulo ? "Cap." : "Vol.";
-  const plural = capitulo ? "capítulos" : "volumes";
   const ajuste = manga.totaisParaCalculo?.[progresso.unidade];
-  const total = inteiroPositivo(ajuste?.total ?? (capitulo ? manga.capitulos : manga.volumes));
+  const total = totalParaCalculo(manga, progresso.unidade);
   const lido = Number(progresso.valor);
   const publicacao = classificarPublicacao(manga.publicacao);
   const publicado = ["ongoing", "hiatus"].includes(publicacao);
   dados.registro = unidade + " " + progresso.valor.replace(".", ",") + (total === null ? "" : " de " + total);
   dados.total = total;
+  dados.publicado = publicado;
   if (total === null) {
     dados.restante = "Total exato desconhecido.";
     return dados;
@@ -1607,22 +1697,22 @@ function dadosDeProgresso(manga) {
   }
 
   const faltam = total - lido;
+  dados.faltam = faltam;
   dados.percentual = 100 * lido / total;
-  const quantidade = faltam.toLocaleString("pt-BR", { maximumFractionDigits: 12 });
-  const nomeUnidade = faltam === 1 ? (capitulo ? "capítulo" : "volume") : plural;
-  const escopo = publicado ? " publicados" : "";
   if (faltam > 0) {
-    dados.restante = (faltam === 1 ? "Falta " : "Faltam ") + quantidade + " " + nomeUnidade + (faltam === 1 && publicado ? " publicado" : escopo) + ".";
+    const escopo = publicado ? (faltam === 1 ? " publicado" : " publicados") : "";
+    dados.restante = (faltam === 1 ? "Falta " : "Faltam ") + contarUnidades(faltam, progresso.unidade) + escopo + ".";
   } else if (publicacao === "complete") dados.restante = "Nenhuma unidade restante.";
   else if (publicado) dados.restante = "Em dia com a publicação.";
   else dados.restante = "Você chegou ao total informado. A situação da publicação é desconhecida.";
 
+  const faixa = lerFaixaDeHoras(manga.tempo ?? "");
+  if (faixa && faixa.minimo <= faixa.maximo && faltam > 0) dados.faixa = faixa;
   if ((ajuste && !ajuste.tempoMesmoEscopo) || (!capitulo && !ajuste?.tempoMesmoEscopo)) {
     dados.motivoTempo = "Para estimar o tempo, confirme no editor que o tempo total cobre as mesmas unidades.";
     return dados;
   }
-  const faixa = lerFaixaDeHoras(manga.tempo ?? "");
-  if (!faixa || faixa.minimo > faixa.maximo || faltam === 0) return dados;
+  if (!dados.faixa) return dados;
 
   const formatar = (horas) => {
     const minutos = Math.round(horas * faltam / total * 60);
@@ -1636,6 +1726,60 @@ function dadosDeProgresso(manga) {
   const maximo = formatar(faixa.maximo);
   dados.tempo = (minimo === maximo ? maximo : minimo + "–" + maximo) + (publicado ? " para ficar em dia (estimativa)" : " restantes (estimativa)");
   return dados;
+}
+
+/** @typedef {{quantidades: string[], tempos: string[], confirmarTempo: boolean}} TextosDoCartao */
+
+/**
+ * Textos do cartão "Continuar lendo". A unidade registrada é exata; a outra é proporcional, marcada com "≈",
+ * e só aparece quando os dois totais são exatos.
+ * @param {Record<string, any>} manga @returns {TextosDoCartao} listas vazias sem progresso registrado
+ */
+function restanteDaLeitura(manga) {
+  const { total, faltam, publicado, faixa, restante, motivoTempo } = dadosDeProgresso(manga);
+  /** @type {TextosDoCartao} */
+  const textos = { quantidades: restante ? [restante] : [], tempos: [], confirmarTempo: false };
+  if (!faltam) return textos;
+
+  const { unidade } = manga.progresso;
+  textos.quantidades = [restante.replace(/\.$/, "")];
+  const outra = unidade === "capitulo" ? "volume" : "capitulo";
+  const totalDaOutra = totalParaCalculo(manga, outra);
+  if (totalDaOutra !== null) {
+    const equivalente = Math.round(faltam * totalDaOutra / total);
+    textos.quantidades.push("≈ " + (equivalente ? contarUnidades(equivalente, outra) : "menos de " + contarUnidades(1, outra)));
+  }
+
+  if (!faixa?.maximo) return textos;
+  if (motivoTempo) {
+    textos.tempos = [`Falta confirmar se o tempo total (${manga.tempo.trim()}) cobre os ${contarUnidades(total, unidade)}.`];
+    textos.confirmarTempo = true;
+    return textos;
+  }
+  const tempoDe = (partes) => faixaDeTempo(faixa.minimo * partes / total * 60, faixa.maximo * partes / total * 60);
+  textos.tempos = [
+    tempoDe(faltam) + (publicado ? " para ficar em dia (estimativa)" : " restantes (estimativa)"),
+    tempoDe(1) + (unidade === "capitulo" ? " por capítulo" : " por volume"),
+  ];
+  return textos;
+}
+
+/**
+ * Escreve a unidade uma vez só quando ela é a mesma nas duas pontas: "20–25 h", "12–15 min" ou "18 h a 22 h 30".
+ * @param {number} minimo em minutos @param {number} maximo em minutos @returns {string}
+ */
+function faixaDeTempo(minimo, maximo) {
+  const [de, ate] = [Math.round(minimo), Math.round(maximo)];
+  const escrever = (minutos) => {
+    if (minutos === 0) return "menos de 1 min";
+    if (minutos < 60) return minutos + " min";
+    const resto = minutos % 60;
+    return Math.floor(minutos / 60) + " h" + (resto ? " " + String(resto).padStart(2, "0") : "");
+  };
+  if (de === ate) return escrever(ate);
+  if (de > 0 && ate < 60) return de + "–" + ate + " min";
+  if (de > 0 && de % 60 === 0 && ate % 60 === 0) return de / 60 + "–" + ate / 60 + " h";
+  return escrever(de) + " a " + escrever(ate);
 }
 
 function mostrarRestante(manga, indicadores) {
