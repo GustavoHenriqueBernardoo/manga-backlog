@@ -1172,7 +1172,7 @@ function resumoProgresso(manga, comTempo = true) {
   const bloco = criarTexto("span", "", "resumo-progresso");
   const dados = dadosDeProgresso(manga);
   if (dados.registro) bloco.append(criarTexto("span", dados.registro));
-  if (dados.tempo && comTempo) bloco.append(criarTexto("span", dados.tempo));
+  if (dados.tempo && comTempo) bloco.append(criarTextoComMarca("span", dados.tempo, dados.motivoRevisao && "a revisar"));
   else if (!dados.registro && manga.tempo && situacaoAtual(manga) !== "Já li") {
     bloco.append(criarTexto("span", manga.tempo + " estimadas"));
   }
@@ -1221,35 +1221,16 @@ function abrirEditorProgresso(manga, origem) {
  * @param {Record<string, any>} manga @returns {HTMLElement | null} nulo sem progresso registrado
  */
 function criarRestanteDaLeitura(manga) {
-  const { quantidades, tempos, confirmarTempo } = restanteDaLeitura(manga);
+  const { quantidades, tempos, revisarTempo } = restanteDaLeitura(manga);
   if (!quantidades.length) return null;
   const bloco = criarTexto("div", "", "restante-atual");
-  for (const linhas of [quantidades, tempos]) {
+  for (const [linhas, marca] of [[quantidades, ""], [tempos, revisarTempo && "a revisar"]]) {
     if (!linhas.length) continue;
     const grupo = document.createElement("div");
-    grupo.append(...linhas.map((linha) => criarTexto("p", linha)));
+    grupo.append(...linhas.map((linha, indice) => criarTextoComMarca("p", linha, indice ? "" : marca)));
     bloco.append(grupo);
   }
-  if (confirmarTempo) {
-    bloco.lastElementChild.append(criarBotao("Confirmar tempo", (evento) => {
-      pedirConfirmacaoDoTempo(manga, evento.currentTarget);
-    }, "editar-atalho"));
-  }
   return bloco;
-}
-
-/**
- * Leva à caixa que confirma se o tempo cobre o mesmo total, já preenchido. Só o editor grava.
- * @param {Record<string, any>} manga @param {HTMLElement} origem recebe o foco quando os detalhes fecharem
- */
-function pedirConfirmacaoDoTempo(manga, origem) {
-  const { total, mesmoEscopo } = abrirEditorProgresso(manga, origem);
-  total.value ||= dadosDeProgresso(manga).total;
-  total.dispatchEvent(new Event("input", { bubbles: true }));
-  mesmoEscopo.focus();
-  const aviso = mesmoEscopo.form.querySelector("[data-progresso-mensagem]");
-  aviso.textContent = "Para confirmar, marque a caixa acima e salve o total.";
-  aviso.scrollIntoView({ block: "nearest" });
 }
 
 function criarBotao(texto, acao, classe) {
@@ -1534,17 +1515,12 @@ function criarEditorProgresso(manga, indicadores) {
   const unidade = formulario.elements.unidade;
   const valor = formulario.elements.valor;
   const total = formulario.elements.total;
-  const mesmoEscopo = formulario.elements.mesmoEscopo;
-  const rotuloEscopo = formulario.querySelector("[data-escopo-tempo]");
   const atual = formulario.querySelector("[data-progresso-atual]");
   const aviso = formulario.querySelector("[data-progresso-mensagem]");
   let registro = manga;
 
   function preencherTotal() {
-    const ajuste = registro.totaisParaCalculo?.[unidade.value];
-    total.value = ajuste?.total ?? "";
-    mesmoEscopo.checked = ajuste?.tempoMesmoEscopo === true;
-    rotuloEscopo.hidden = !total.value;
+    total.value = registro.totaisParaCalculo?.[unidade.value]?.total ?? "";
   }
 
   function preencherUnidade() {
@@ -1559,18 +1535,12 @@ function criarEditorProgresso(manga, indicadores) {
   atual.textContent = rotuloRegistroProgresso(registro.progresso);
   preencherUnidade();
   unidade.addEventListener("change", preencherUnidade);
-  total.addEventListener("input", () => {
-    rotuloEscopo.hidden = !total.value;
-    if (!total.value) mesmoEscopo.checked = false;
+  // Sem isto, Enter neste campo acionaria o primeiro botão do formulário, "Salvar progresso".
+  total.addEventListener("keydown", (evento) => {
+    if (evento.key !== "Enter") return;
+    evento.preventDefault();
+    formulario.requestSubmit(formulario.querySelector("[value=total]"));
   });
-  // Sem isto, Enter nesses campos acionaria o primeiro botão do formulário, "Salvar progresso".
-  for (const campo of [total, mesmoEscopo]) {
-    campo.addEventListener("keydown", (evento) => {
-      if (evento.key !== "Enter") return;
-      evento.preventDefault();
-      formulario.requestSubmit(formulario.querySelector("[value=total]"));
-    });
-  }
   formulario.addEventListener("input", () => {
     valor.removeAttribute("aria-invalid");
     total.removeAttribute("aria-invalid");
@@ -1582,13 +1552,12 @@ function criarEditorProgresso(manga, indicadores) {
     let novoTotal;
     let novoProgresso;
     if (salvarTotal) {
-      const numero = inteiroPositivo(total.value);
-      if (!total.validity.valid || (total.value && numero === null)) {
+      novoTotal = inteiroPositivo(total.value);
+      if (!total.validity.valid || (total.value && novoTotal === null)) {
         total.setAttribute("aria-invalid", "true");
         aviso.textContent = "Informe um total inteiro maior que zero ou deixe em branco para usar o total importado.";
         return;
       }
-      novoTotal = numero === null ? null : { total: numero, tempoMesmoEscopo: mesmoEscopo.checked };
     } else {
       const entrada = valor.value.trim().replace(",", ".");
       if (!progressoValido(unidade.value, entrada)) {
@@ -1608,14 +1577,8 @@ function criarEditorProgresso(manga, indicadores) {
         aviso.textContent = "Esta obra não está mais na coleção salva. Reabra a página antes de editar.";
         return;
       }
-      if (salvarTotal) {
-        const totais = { ...obra.totaisParaCalculo };
-        if (novoTotal) totais[unidade.value] = novoTotal;
-        else delete totais[unidade.value];
-        obra.totaisParaCalculo = totais;
-      } else {
-        obra.progresso = novoProgresso;
-      }
+      if (salvarTotal) definirTotalManual(obra, unidade.value, novoTotal);
+      else obra.progresso = novoProgresso;
       colecaoSalva = gravarColecao(colecao);
       registro = obra;
     } catch {
@@ -1635,6 +1598,17 @@ function criarEditorProgresso(manga, indicadores) {
       : "Progresso salvo.";
   });
   return formulario;
+}
+
+/**
+ * A versão publicada recusa a coleção sem `tempoMesmoEscopo`. Salvar o mesmo total preserva o valor antigo.
+ * @param {Record<string, any>} obra @param {string} unidade @param {number | null} total nulo remove o total manual
+ */
+function definirTotalManual(obra, unidade, total) {
+  const totais = { ...obra.totaisParaCalculo };
+  if (total === null) delete totais[unidade];
+  else if (totais[unidade]?.total !== total) totais[unidade] = { total, tempoMesmoEscopo: false };
+  obra.totaisParaCalculo = totais;
 }
 
 function progressoValido(unidade, valor) {
@@ -1662,6 +1636,35 @@ function totalParaCalculo(manga, unidade) {
   return inteiroPositivo(manga.totaisParaCalculo?.[unidade]?.total ?? (unidade === "capitulo" ? manga.capitulos : manga.volumes));
 }
 
+/** @param {Record<string, any>} manga @returns {number | null} só para o ritmo; aqui "419+" vale 419 e "~65" vale 65 */
+function capitulosDaColecao(manga) {
+  return inteiroPositivo(/^[~≈]?\s*(\d+)\s*\+?$/.exec((manga.capitulos ?? "").trim())?.[1]);
+}
+
+/**
+ * Horas da obra inteira: o tempo da coleção na proporção entre os capítulos em uso e os da coleção.
+ * Um `tempoMesmoEscopo` antigo diz que o tempo já cobre o total manual; nesse caso, não há proporção.
+ * @param {Record<string, any>} manga @param {string} unidade a registrada no progresso
+ * @returns {{minimo: number, maximo: number} | null} nulo sem tempo utilizável
+ */
+function tempoDaObra(manga, unidade) {
+  const faixa = lerFaixaDeHoras(manga.tempo ?? "");
+  if (!faixa?.maximo || faixa.minimo > faixa.maximo) return null;
+  const totais = manga.totaisParaCalculo;
+  const naColecao = capitulosDaColecao(manga);
+  const emUso = totalParaCalculo(manga, "capitulo");
+  if (!naColecao || !emUso || totais?.[unidade]?.tempoMesmoEscopo || totais?.capitulo?.tempoMesmoEscopo) return faixa;
+  return { minimo: faixa.minimo * emUso / naColecao, maximo: faixa.maximo * emUso / naColecao };
+}
+
+/** @param {Record<string, any>} manga @returns {string} vazio se o ritmo da coleção é plausível ou desconhecido */
+function motivoParaRevisarTempo(manga) {
+  const faixa = lerFaixaDeHoras(manga.tempo ?? "");
+  const capitulos = capitulosDaColecao(manga);
+  if (!faixa || !capitulos || (faixa.minimo * 60 >= capitulos && faixa.maximo <= capitulos)) return "";
+  return `São ${manga.tempo.trim()} para ${contarUnidades(capitulos, "capitulo")}; o esperado é de 1 a 60 min por capítulo.`;
+}
+
 /** @param {number} quantidade @param {string} unidade @returns {string} */
 function contarUnidades(quantidade, unidade) {
   const nome = unidade === "capitulo" ? "capítulo" : "volume";
@@ -1677,7 +1680,7 @@ function contarUnidades(quantidade, unidade) {
  * @property {string} registro
  * @property {string} restante
  * @property {string} tempo
- * @property {string} motivoTempo preenchido quando falta confirmar que o tempo cobre o mesmo total
+ * @property {string} motivoRevisao por que o tempo está "a revisar"; vazio quando não está
  */
 
 /** @param {Record<string, any>} manga @returns {DadosDeProgresso} */
@@ -1685,13 +1688,12 @@ function dadosDeProgresso(manga) {
   const progresso = manga.progresso;
   /** @type {DadosDeProgresso} */
   const dados = {
-    total: null, faltam: null, faixa: null, percentual: null, registro: "", restante: "", tempo: "", motivoTempo: "",
+    total: null, faltam: null, faixa: null, percentual: null, registro: "", restante: "", tempo: "", motivoRevisao: "",
   };
   if (!progressoValido(progresso?.unidade, progresso?.valor)) return dados;
 
   const capitulo = progresso.unidade === "capitulo";
   const unidade = capitulo ? "Cap." : "Vol.";
-  const ajuste = manga.totaisParaCalculo?.[progresso.unidade];
   const total = totalParaCalculo(manga, progresso.unidade);
   const lido = Number(progresso.valor);
   const publicacao = classificarPublicacao(manga.publicacao);
@@ -1717,20 +1719,16 @@ function dadosDeProgresso(manga) {
   else if (publicado) dados.restante = "Em dia com a publicação.";
   else dados.restante = "Você chegou ao total informado. A situação da publicação é desconhecida.";
 
-  const faixa = lerFaixaDeHoras(manga.tempo ?? "");
-  if (faixa && faixa.minimo <= faixa.maximo && faltam > 0) dados.faixa = faixa;
-  if ((ajuste && !ajuste.tempoMesmoEscopo) || (!capitulo && !ajuste?.tempoMesmoEscopo)) {
-    dados.motivoTempo = "Para estimar o tempo, confirme no editor que o tempo total cobre as mesmas unidades.";
-    return dados;
-  }
-  if (!dados.faixa) return dados;
-
+  const faixa = faltam > 0 ? tempoDaObra(manga, progresso.unidade) : null;
+  if (!faixa) return dados;
+  dados.faixa = faixa;
   dados.tempo = faixaDeTempo(faixa.minimo * faltam / total * 60, faixa.maximo * faltam / total * 60)
     + (publicado ? " para ficar em dia (estimativa)" : " restantes (estimativa)");
+  dados.motivoRevisao = motivoParaRevisarTempo(manga);
   return dados;
 }
 
-/** @typedef {{quantidades: string[], tempos: string[], confirmarTempo: boolean}} TextosDoCartao */
+/** @typedef {{quantidades: string[], tempos: string[], revisarTempo: boolean}} TextosDoCartao */
 
 /**
  * Textos do cartão "Continuar lendo". A unidade registrada é exata; a outra é proporcional, marcada com "≈",
@@ -1738,9 +1736,9 @@ function dadosDeProgresso(manga) {
  * @param {Record<string, any>} manga @returns {TextosDoCartao} listas vazias sem progresso registrado
  */
 function restanteDaLeitura(manga) {
-  const { total, faltam, faixa, restante, tempo, motivoTempo } = dadosDeProgresso(manga);
+  const { total, faltam, faixa, restante, tempo, motivoRevisao } = dadosDeProgresso(manga);
   /** @type {TextosDoCartao} */
-  const textos = { quantidades: restante ? [restante] : [], tempos: [], confirmarTempo: false };
+  const textos = { quantidades: restante ? [restante] : [], tempos: [], revisarTempo: !!motivoRevisao };
   if (!faltam) return textos;
 
   const { unidade } = manga.progresso;
@@ -1752,12 +1750,7 @@ function restanteDaLeitura(manga) {
     textos.quantidades.push("≈ " + (equivalente ? contarUnidades(equivalente, outra) : "menos de " + contarUnidades(1, outra)));
   }
 
-  if (!faixa?.maximo) return textos;
-  if (motivoTempo) {
-    textos.tempos = [`Falta confirmar se o tempo total (${manga.tempo.trim()}) cobre os ${contarUnidades(total, unidade)}.`];
-    textos.confirmarTempo = true;
-    return textos;
-  }
+  if (!faixa) return textos;
   const media = faixaDeTempo(faixa.minimo / total * 60, faixa.maximo / total * 60);
   textos.tempos = [tempo, media + (unidade === "capitulo" ? " por capítulo" : " por volume")];
   return textos;
@@ -1789,7 +1782,8 @@ function mostrarRestante(manga, indicadores) {
   const barra = barraProgresso(dados.percentual);
   if (barra) indicadores.leitura.append(criarTexto("p", barra.getAttribute("aria-label")), barra);
   if (dados.restante) indicadores.leitura.append(criarTexto("p", dados.restante));
-  indicadores.tempo.textContent = dados.tempo || dados.motivoTempo;
+  indicadores.tempo.replaceChildren(criarTextoComMarca("span", dados.tempo, dados.motivoRevisao && "a revisar"));
+  if (dados.motivoRevisao) indicadores.tempo.append(criarTexto("span", dados.motivoRevisao, "motivo-marca"));
 }
 
 function barraProgresso(percentual) {
@@ -1893,5 +1887,16 @@ function criarTexto(tag, texto, classe) {
   const elemento = document.createElement(tag);
   elemento.textContent = texto;
   if (classe) elemento.className = classe;
+  return elemento;
+}
+
+/** @param {string} tag @param {string} texto @param {string} [marca] vazia quando não há o que marcar @returns {HTMLElement} */
+function criarTextoComMarca(tag, texto, marca) {
+  const elemento = criarTexto(tag, texto);
+  if (marca) {
+    const selo = criarTexto("span", marca, "marca-dado");
+    selo.dataset.marca = marca;
+    elemento.append(" ", selo);
+  }
   return elemento;
 }

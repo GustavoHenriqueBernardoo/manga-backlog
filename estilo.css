@@ -92,7 +92,6 @@ summary { cursor: pointer; }
 .leitura-atual .avanco-rapido { margin-top: 0.45rem; }
 .leitura-atual progress { display: block; width: 100%; accent-color: var(--destaque); }
 .leitura-atual .editar-atalho { display: block; margin-top: 0.3rem; padding: 0.2rem 0; border-color: transparent; background: transparent; color: var(--secundaria); font-size: 0.85rem; }
-.restante-atual .editar-atalho { color: var(--destaque); }
 .entrada-catalogo { display: grid; width: 100%; height: 100%; grid-template-columns: auto minmax(0, 1.6fr) auto minmax(0, 1fr); gap: 0.75rem; align-items: center; text-align: left; }
 .entrada-catalogo[aria-expanded="true"] { border-color: var(--destaque); background: #302a3c; }
 .titulo-entrada { font: 700 1.12rem/1.2 Georgia, serif; overflow-wrap: anywhere; }
@@ -129,10 +128,10 @@ summary { cursor: pointer; }
 .editor-inicio label { display: grid; gap: 0.25rem; }
 .editor-progresso label { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.3rem; }
 .editor-progresso input { width: 4.5rem; }
-.editor-progresso [type="checkbox"] { width: auto; }
-.editor-progresso [data-escopo-tempo] { justify-content: flex-start; }
 .restante-leitura progress { display: block; width: 100%; height: 1rem; margin-top: 0.35rem; accent-color: var(--destaque); }
 .tempo-restante { color: var(--secundaria); }
+.marca-dado { padding: 0.05rem 0.4rem; border-radius: 0.35rem; background: #4a3a1f; color: #ffda9f; font-size: 0.78rem; white-space: nowrap; }
+.motivo-marca { display: block; font-size: 0.875rem; }
 .editor-progresso :is(input, select, button), .editor-inicio :is(input, button) { font: inherit; }
 .editor-progresso [aria-invalid="true"] { outline: 2px solid #ffafc4; }
 .editor-leitura { display: flex; flex-wrap: wrap; align-items: end; gap: 0.45rem; font-size: 0.875rem; }

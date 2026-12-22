@@ -25,6 +25,7 @@ const { createContext, runInContext } = require("node:vm");
  */
 
 const codigoApp = readFileSync(join(__dirname, "..", "app.js"), "utf8");
+const pagina = readFileSync(join(__dirname, "..", "index.html"), "utf8");
 
 /** @param {string} nome @returns {string} */
 function constanteDoApp(nome) {
@@ -40,7 +41,7 @@ const funcoes = codigoApp.match(/^(?:async )?function \w+\([\s\S]*?^}/gm) ?? [];
 const app = createContext({ crypto });
 runInContext([...constantes, ...funcoes].join("\n"), app);
 
-/** @param {string} valor @param {Obra} [dados] @returns {Obra} obra de 12 volumes e 120 capítulos, lida por volume e com tempo confirmado */
+/** @param {string} valor @param {Obra} [dados] @returns {Obra} obra de 12 volumes e 120 capítulos, lida por volume e com o tempo confirmado numa versão anterior */
 const porVolume = (valor, dados) => ({
   titulo: "Ensaio", situacao: "Lendo", publicacao: "Complete", volumes: "12", capitulos: "120", tempo: "24–30 h",
   progresso: { unidade: "volume", valor }, totaisParaCalculo: { volume: { total: 12, tempoMesmoEscopo: true } }, ...dados,
@@ -49,12 +50,15 @@ const porVolume = (valor, dados) => ({
 /** @param {string} valor @param {Obra} [dados] @returns {Obra} a mesma obra, lida por capítulo e sem ajuste manual */
 const porCapitulo = (valor, dados) => porVolume(valor, { progresso: { unidade: "capitulo", valor }, totaisParaCalculo: undefined, ...dados });
 
-/** @param {Obra} obra @returns {string[]} linhas do cartão; "[Confirmar tempo]" indica o atalho */
+/** @param {number} total @param {boolean} [tempoMesmoEscopo] verdadeiro só em dados de versões anteriores @returns {Ajuste} */
+const manual = (total, tempoMesmoEscopo = false) => ({ total, tempoMesmoEscopo });
+
+/** @param {Obra} obra @returns {string[]} linhas do cartão; "[a revisar]" indica a marca do tempo */
 function cartao(obra) {
   const antes = JSON.stringify(obra);
-  const { quantidades, tempos, confirmarTempo } = app.restanteDaLeitura(obra);
+  const { quantidades, tempos, revisarTempo } = app.restanteDaLeitura(obra);
   assert.equal(JSON.stringify(obra), antes, "O cartão não pode alterar a obra.");
-  return [...quantidades, ...tempos, ...(confirmarTempo ? ["[Confirmar tempo]"] : [])];
+  return [...quantidades, ...tempos, ...(revisarTempo ? ["[a revisar]"] : [])];
 }
 
 /** @param {import("node:test").TestContext} t @param {[string, Obra, string[]][]} casos nome, obra e linhas esperadas */
@@ -83,13 +87,41 @@ test("a outra unidade só aparece com os dois totais exatos", (t) => conferirCar
   ["sem total exato na unidade registrada, não há conta", porCapitulo("100", { capitulos: "419+" }), ["Total exato desconhecido."]],
 ]));
 
-test("tempo só é estimado quando cobre o mesmo total", (t) => conferirCartoes(t, [
-  ["volumes sem confirmação mostram o atalho", porVolume("2", { totaisParaCalculo: undefined }),
-    ["Faltam 10 volumes", "≈ 100 capítulos", "Falta confirmar se o tempo total (24–30 h) cobre os 12 volumes.", "[Confirmar tempo]"]],
-  ["total manual de capítulos sem confirmação também",
-    porCapitulo("30", { capitulos: "~130", volumes: "", totaisParaCalculo: { capitulo: { total: 130, tempoMesmoEscopo: false } } }),
-    ["Faltam 100 capítulos", "Falta confirmar se o tempo total (24–30 h) cobre os 130 capítulos.", "[Confirmar tempo]"]],
-  ["sem tempo cadastrado, nem estimativa nem atalho", porVolume("2", { tempo: "", totaisParaCalculo: undefined }), ["Faltam 10 volumes", "≈ 100 capítulos"]],
+test("CA-08: o tempo acompanha o total em uso, sem pedir confirmação", (t) => conferirCartoes(t, [
+  ["volume 2 de 12", porVolume("2", { totaisParaCalculo: undefined }),
+    ["Faltam 10 volumes", "≈ 100 capítulos", "20–25 h restantes (estimativa)", "2 h a 2 h 30 por volume"]],
+  ["total manual de 15 volumes", porVolume("2", { totaisParaCalculo: { volume: manual(15) } }),
+    ["Faltam 13 volumes", "≈ 104 capítulos", "20 h 48 a 26 h restantes (estimativa)", "1 h 36 a 2 h por volume"]],
+  ["total manual de 150 capítulos", porCapitulo("30", { totaisParaCalculo: { capitulo: manual(150) } }),
+    ["Faltam 120 capítulos", "≈ 10 volumes", "24–30 h restantes (estimativa)", "12–15 min por capítulo"]],
+  ["o mesmo total, já confirmado numa versão anterior", porCapitulo("30", { totaisParaCalculo: { capitulo: manual(150, true) } }),
+    ["Faltam 120 capítulos", "≈ 10 volumes", "19 h 12 a 24 h restantes (estimativa)", "10–12 min por capítulo"]],
+  ["\"~130\" na coleção e total manual de 130", porCapitulo("30", { capitulos: "~130", totaisParaCalculo: { capitulo: manual(130) } }),
+    ["Faltam 100 capítulos", "≈ 9 volumes", "18 h 28 a 23 h 05 restantes (estimativa)", "11–14 min por capítulo"]],
+  ["ritmo fora do esperado leva a marca", porVolume("1", { volumes: "2", capitulos: "10", tempo: "40 h", totaisParaCalculo: undefined }),
+    ["Falta 1 volume", "≈ 5 capítulos", "20 h restantes (estimativa)", "20 h por volume", "[a revisar]"]],
+]));
+
+test("o tempo da obra segue a proporção entre os capítulos em uso e os da coleção", (t) => conferirCartoes(t, [
+  ["\"419+\" serve de divisor", porCapitulo("100", { volumes: "", capitulos: "419+", tempo: "35 h", totaisParaCalculo: { capitulo: manual(430) } }),
+    ["Faltam 330 capítulos", "27 h 34 restantes (estimativa)", "5 min por capítulo"]],
+  ["\"~65\" também", porCapitulo("30", { volumes: "", capitulos: "~65", tempo: "10 h", totaisParaCalculo: { capitulo: manual(130) } }),
+    ["Faltam 100 capítulos", "15 h 23 restantes (estimativa)", "9 min por capítulo"]],
+  ["total manual de capítulos também vale na leitura por volume", porVolume("2", { totaisParaCalculo: { capitulo: manual(150) } }),
+    ["Faltam 10 volumes", "≈ 125 capítulos", "25 h a 31 h 15 restantes (estimativa)", "2 h 30 a 3 h 08 por volume"]],
+  ["confirmação antiga dos capítulos vale na leitura por volume", porVolume("2", { totaisParaCalculo: { capitulo: manual(150, true) } }),
+    ["Faltam 10 volumes", "≈ 125 capítulos", "20–25 h restantes (estimativa)", "2 h a 2 h 30 por volume"]],
+  ["confirmação antiga dos volumes vale com outro total de capítulos",
+    porVolume("2", { totaisParaCalculo: { volume: manual(12, true), capitulo: manual(150) } }),
+    ["Faltam 10 volumes", "≈ 125 capítulos", "20–25 h restantes (estimativa)", "2 h a 2 h 30 por volume"]],
+  ["sem capítulos na coleção, vale o tempo da coleção", porCapitulo("30", { capitulos: "", totaisParaCalculo: { capitulo: manual(130) } }),
+    ["Faltam 100 capítulos", "≈ 9 volumes", "18 h 28 a 23 h 05 restantes (estimativa)", "11–14 min por capítulo"]],
+  ["total combinado não serve de divisor", porVolume("2", { capitulos: "249 + 5 extras", totaisParaCalculo: undefined }),
+    ["Faltam 10 volumes", "20–25 h restantes (estimativa)", "2 h a 2 h 30 por volume"]],
+]));
+
+test("tempo ausente ou ilegível não gera estimativa", (t) => conferirCartoes(t, [
+  ["sem tempo cadastrado", porVolume("2", { tempo: "", totaisParaCalculo: undefined }), ["Faltam 10 volumes", "≈ 100 capítulos"]],
   ["zero hora vale como tempo ausente", porVolume("2", { tempo: "0 h", totaisParaCalculo: undefined }), ["Faltam 10 volumes", "≈ 100 capítulos"]],
   ["tempo ilegível também não gera estimativa", porCapitulo("30", { tempo: "umas 30 horas" }), ["Faltam 90 capítulos", "≈ 9 volumes"]],
   ["faixa invertida também não", porCapitulo("30", { tempo: "30–24 h" }), ["Faltam 90 capítulos", "≈ 9 volumes"]],
@@ -105,7 +137,7 @@ test("obra em andamento ou em hiato conta só o que foi publicado", (t) => confe
 
 test("cartão não inventa conta nos limites do progresso", (t) => conferirCartoes(t, [
   ["obra concluída", porVolume("12"), ["Nenhuma unidade restante."]],
-  ["concluída sem confirmação não pede confirmação", porVolume("12", { totaisParaCalculo: undefined }), ["Nenhuma unidade restante."]],
+  ["concluída com ritmo fora do esperado não leva a marca", porVolume("12", { tempo: "900 h", totaisParaCalculo: undefined }), ["Nenhuma unidade restante."]],
   ["publicação desconhecida", porCapitulo("120", { publicacao: "" }),
     ["Você chegou ao total informado. A situação da publicação é desconhecida."]],
   ["progresso acima do total", porCapitulo("121"), ["Progresso acima do total informado."]],
@@ -136,9 +168,59 @@ test("catálogo e detalhes escrevem o tempo como o cartão", () => {
   assert.deepEqual([registro, restante, tempo], ["Cap. 30 de 120", "Faltam 90 capítulos.", "18 h a 22 h 30 restantes (estimativa)"]);
   assert.equal(app.dadosDeProgresso(porVolume("2")).tempo, "20–25 h restantes (estimativa)");
   assert.equal(app.dadosDeProgresso(porVolume("2", { publicacao: "Ongoing" })).tempo, "20–25 h para ficar em dia (estimativa)");
-  const semConfirmar = app.dadosDeProgresso(porVolume("2", { totaisParaCalculo: undefined }));
-  assert.equal(semConfirmar.tempo, "");
-  assert.equal(semConfirmar.motivoTempo, "Para estimar o tempo, confirme no editor que o tempo total cobre as mesmas unidades.");
+  assert.equal(app.dadosDeProgresso(porVolume("2", { totaisParaCalculo: undefined })).tempo, "20–25 h restantes (estimativa)");
+});
+
+test("ritmo menor que 1 ou maior que 60 min por capítulo pede revisão, com o motivo", async (t) => {
+  /** @type {[string, string, string][]} capítulos, tempo e motivo esperado */
+  const casos = [
+    ["10", "40 h", "São 40 h para 10 capítulos; o esperado é de 1 a 60 min por capítulo."],
+    ["120", "1,99 h", "São 1,99 h para 120 capítulos; o esperado é de 1 a 60 min por capítulo."],
+    ["419+", "400–420 h", "São 400–420 h para 419 capítulos; o esperado é de 1 a 60 min por capítulo."],
+    ["1", "2 h", "São 2 h para 1 capítulo; o esperado é de 1 a 60 min por capítulo."],
+    ["120", "2 h", ""],
+    ["120", "120 h", ""],
+    ["~65", "60–65 h", ""],
+    ["", "900 h", ""],
+    ["10", "sem tempo", ""],
+  ];
+  for (const [capitulos, tempo, motivo] of casos) {
+    await t.test(`${tempo} para "${capitulos}"`, () => {
+      assert.equal(app.dadosDeProgresso(porVolume("1", { capitulos, tempo, totaisParaCalculo: undefined })).motivoRevisao, motivo);
+    });
+  }
+});
+
+test("CA-07: nenhum cartão, detalhe ou editor pede confirmação do tempo", () => {
+  assert.doesNotMatch(codigoApp + pagina, /Confirmar tempo|Falta confirmar|confirme no editor|cobre esse mesmo total|name="mesmoEscopo"/);
+  for (const criar of [porVolume, porCapitulo]) {
+    for (const totaisParaCalculo of [undefined, { volume: manual(15) }, { capitulo: manual(150) }, { volume: manual(12, true), capitulo: manual(150, true) }]) {
+      const obra = criar("3", { totaisParaCalculo });
+      assert.doesNotMatch(cartao(obra).concat(Object.values(app.dadosDeProgresso(obra)).map(String)).join(), /confirm/i);
+      assert.match(app.dadosDeProgresso(obra).tempo, /restantes \(estimativa\)$/);
+    }
+  }
+});
+
+test("salvar o total grava o campo que a versão publicada exige", async (t) => {
+  /** @type {[string, Obra["totaisParaCalculo"], string, number | null, Obra["totaisParaCalculo"]][]} nome, antes, unidade, total digitado e depois */
+  const casos = [
+    ["total novo", undefined, "volume", 15, { volume: manual(15) }],
+    ["total alterado perde a confirmação antiga", { volume: manual(12, true) }, "volume", 15, { volume: manual(15) }],
+    ["o mesmo total preserva a confirmação antiga", { volume: manual(12, true) }, "volume", 12, { volume: manual(12, true) }],
+    ["a outra unidade não muda", { volume: manual(12, true) }, "capitulo", 150, { volume: manual(12, true), capitulo: manual(150) }],
+    ["total em branco remove só a unidade escolhida", { volume: manual(12, true), capitulo: manual(150) }, "capitulo", null, { volume: manual(12, true) }],
+  ];
+  for (const [nome, antes, unidade, total, depois] of casos) {
+    await t.test(nome, () => {
+      const obra = porVolume("2", { id: "a", totaisParaCalculo: antes });
+      if (!antes) delete obra.totaisParaCalculo;
+      const original = structuredClone(obra);
+      app.definirTotalManual(obra, unidade, total);
+      assert.equal(JSON.stringify(obra), JSON.stringify({ ...original, totaisParaCalculo: depois }));
+      app.validarColecao({ versao: 2, arquivo: "", mangas: [obra] });
+    });
+  }
 });
 
 /**
