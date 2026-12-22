@@ -710,8 +710,18 @@ async function buscarObrasKitsu(termo, sinal) {
   if (!resposta.ok) throw new Error("Fonte indisponível");
   const dados = await resposta.json();
   if (!Array.isArray(dados.data)) throw new Error("Resposta inválida");
-  const exata = (obra) => obra.type === "manga" && normalizarBusca(obra.title) === normalizarBusca(termo);
+  const exata = (obra) => obra.type === "manga" && !!tituloCorrespondente(obra, termo);
   return dados.data.map(obraDoKitsu).filter(Boolean).sort((a, b) => Number(exata(b)) - Number(exata(a)));
+}
+
+/**
+ * O título principal do Kitsu costuma ser o japonês romanizado; os demais idiomas ficam nos alternativos.
+ * @param {{title: string, outrosTitulos: string[]}} obra @param {string} termo
+ * @returns {string | undefined} título da obra que coincide com o termo
+ */
+function tituloCorrespondente(obra, termo) {
+  const alvo = normalizarBusca(termo);
+  return [obra.title, ...obra.outrosTitulos].find((titulo) => normalizarBusca(titulo) === alvo);
 }
 
 function obraDoKitsu(registro) {
@@ -719,8 +729,11 @@ function obraDoKitsu(registro) {
   if (typeof dados?.canonicalTitle !== "string" || !dados.canonicalTitle.trim()) return null;
   const status = { finished: "Complete", current: "Ongoing", hiatus: "Hiatus" };
   const atualizado = Date.parse(dados.updatedAt ?? "");
+  const abreviados = Array.isArray(dados.abbreviatedTitles) ? dados.abbreviatedTitles : [];
   return {
     title: dados.canonicalTitle,
+    outrosTitulos: [...Object.values(dados.titles ?? {}), ...abreviados]
+      .filter((titulo) => typeof titulo === "string" && titulo.trim()),
     type: dados.subtype,
     inicio: dados.startDate,
     volumes: dados.volumeCount,
@@ -943,11 +956,14 @@ function configurarSeletorDeCapa() {
     if (controle.signal.aborted || !dialogo.open) return;
     const temVolumeUm = edicoes.some((capa) => capa.volume === 1);
     let falhouKitsu = false;
-    if (!temVolumeUm) {
+    if (!edicoes.some((capa) => capa.volume === 1 && !capa.volumeInferido)) {
       try {
         const obras = await buscarObrasKitsu(titulo, controle.signal);
-        edicoes = edicoes.concat(obras.filter((item) => item.capa && normalizarBusca(item.title) === normalizarBusca(titulo))
-          .map((item) => ({ titulo: item.title, imagem: item.capa, prioridade: 6 })));
+        edicoes = edicoes.concat(obras.flatMap((item) => {
+          const nome = tituloCorrespondente(item, titulo);
+          if (!item.capa || !nome) return [];
+          return [{ titulo: nome === item.title ? nome : `${nome} (${item.title})`, imagem: item.capa, prioridade: 6 }];
+        }));
       } catch {
         falhouKitsu = true;
       }

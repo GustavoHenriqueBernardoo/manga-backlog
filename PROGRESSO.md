@@ -8,6 +8,7 @@ A versão do projeto em `develop` preserva o aplicativo e os dados existentes. C
 
 ## Próximos passos
 
+- Parte 2 das melhorias de 22/12: em "Continuar lendo", mostrar volumes e capítulos que faltam, tempo restante e tempo médio, sem mudar o formato dos dados. Especificação definida por Gustavo; não iniciada.
 - No próximo trabalho que afetar a coleção, verificar abertura, restauração e recuperação de falhas com dados fictícios em perfil separado.
 - Reavaliar o armazenamento somente quando medições justificarem uma mudança. A migração para IndexedDB não foi aprovada.
 
@@ -17,9 +18,12 @@ A versão do projeto em `develop` preserva o aplicativo e os dados existentes. C
 - **Coleção e compatibilidade:** manter o armazenamento no navegador enquanto não houver evidência que justifique migrar. A coleção versão 2 utiliza identificadores individuais para preservar obras homônimas; abrir uma coleção versão 1 prepara os identificadores. Referência: `carregarColecaoSalva`, `validarColecao` e `adicionarIdentificadores` em [app.js](app.js).
 - **Restauração:** o formato de backup possui versão própria; o leitor aceita backup versão 1 com coleção versão 1 ou 2. A restauração valida os dados, exige confirmação e substitui a coleção de destino. Interromper se outra aba alterar os dados após a seleção; isso evita sobrescrever mudanças recentes. Referência: `lerBackup` e `configurarBackup` em [app.js](app.js).
 - **Importação:** a aba V2 da planilha fornece prévia; os cabeçalhos identificam os campos mesmo se as colunas mudarem de posição. A gravação exige ação explícita. Referência: [importar-v2.js](importar-v2.js) e `salvarPrevia` em [app.js](app.js).
+- **Busca de capas:** o título principal do Kitsu costuma ser o japonês romanizado, por isso a comparação inclui os títulos alternativos, sempre por igualdade. No Open Library, "Título 1" só é consultado quando não há "Vol. 1", e só o número 1 é lido como volume, para não confundir obras como "Area 88". Esse volume deduzido exige confirmação e não entra no preenchimento automático. O assunto do registro não serve para separar mangás de homônimos, pois falta em obras legítimas. Referência: `buscarEdicoesDeCapa` e `candidataDaEdicao` em [capas.js](capas.js); `tituloCorrespondente` em [app.js](app.js).
 
 ## Validações
 
+- Parte 1, capas (22/12, Claude Code), EXECUTADA E APROVADA com coleção fictícia e perfil separado: 50 verificações simuladas; comparação real de 12 títulos entre a versão anterior e a nova; na tela, Land of the Lustrous, The Promised Neverland e The Climber com capa correta, falha de gravação, preenchimento automático, restauração das versões 1 e 2, 1280×720 e 390×844 sem cortes nem erros de console. The Promised Neverland e The Climber têm só a capa da série no Kitsu, sem volume confirmado. Limite: um homônimo "Título 1" ainda pode aparecer quando não existe "Vol. 1". Juiz não solicitado.
+- Verificação funcional geral (22/12, em `3396d30`): cadastro, filtros, progresso, importação, backup e falhas aprovados com dados fictícios. Achado em aberto: com a coleção danificada, o app não permite baixar uma cópia antes de restaurar outra.
 - Nenhuma nova verificação funcional do aplicativo ou acesso à coleção pessoal foi realizado nesta migração documental.
 - Etapa 2D-01: links do README conferidos, conteúdo anterior preservado e Juiz APROVADO em uma nova sessão MXC read-only/never, sem erros inesperados. Inspeção documental EXECUTADA E APROVADA; testes funcionais NÃO APLICÁVEIS. A entrada anterior foi atualizada após o parecer, sem duplicação.
 - Etapa 2D-02 (CA-06, recorte documental): inspeção EXECUTADA E APROVADA na sessão normal MXC workspace-write/never. Listagem dos perfis personalizados confirmou apenas juiz.toml e pesquisador.toml; fechar-etapa aplicada pelo principal sem dependência do perfil retirado, sem acionamento de subagentes e com registro único. Conforme evidências da sessão principal, develop na referência f522a6b, alteração restrita a AGENTS.md antes deste registro, diff --check aprovado e backups de ambos os documentos verificados. Teste funcional NÃO APLICÁVEL; revisão independente não solicitada.
@@ -33,3 +37,4 @@ A versão do projeto em `develop` preserva o aplicativo e os dados existentes. C
 - 2026-12-21 — Etapa 2A: memória técnica consolidada no PROGRESSO.md.
 - 2026-12-21 — Etapa 2D-01: links de desenvolvimento adicionados ao README; fechar-etapa validada com parecer APROVADO.
 - 2026-12-21 — Etapa 2D-02: retirada do perfil de memória e fechamento documental pelo principal.
+- 2026-12-22 — Parte 1: busca de capas por títulos alternativos do Kitsu e por "Título 1" no Open Library.

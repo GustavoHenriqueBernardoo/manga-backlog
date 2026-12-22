@@ -1,7 +1,7 @@
 // @ts-check
 "use strict";
 
-/** @typedef {{titulo: string, imagem: string, volume?: number, coletanea?: boolean, editora?: string, isbn?: string, idioma?: string, fonte?: string, prioridade: number}} CandidataDeCapa */
+/** @typedef {{titulo: string, imagem: string, volume?: number, volumeInferido?: boolean, coletanea?: boolean, editora?: string, isbn?: string, idioma?: string, fonte?: string, prioridade: number}} CandidataDeCapa */
 /** @typedef {{key?: string, title?: string, cover_i?: number, publisher?: string[], isbn?: string[], language?: string[]}} EdicaoOpenLibrary */
 
 const catalogoCapas = [
@@ -78,9 +78,13 @@ function tituloParaBuscarCapa(titulo) {
   return semEtiqueta;
 }
 
-/** @param {CandidataDeCapa[]} edicoes @returns {CandidataDeCapa | undefined} */
+/**
+ * Usada no preenchimento automático: volume deduzido só pelo número final exige confirmação da pessoa.
+ * @param {CandidataDeCapa[]} edicoes @returns {CandidataDeCapa | undefined}
+ */
 function primeiroVolumeSemAmbiguidade(edicoes) {
-  const primeiros = edicoes.filter((capa) => capa.volume === 1 && !capa.coletanea && capa.isbn && capa.editora && capa.fonte);
+  const primeiros = edicoes.filter((capa) => capa.volume === 1 && !capa.volumeInferido && !capa.coletanea
+    && capa.isbn && capa.editora && capa.fonte);
   const emPortugues = primeiros.filter((capa) => capa.idioma === "por");
   const melhores = emPortugues.length ? emPortugues : primeiros;
   const isbns = new Set(melhores.map((capa) => capa.isbn));
@@ -115,6 +119,39 @@ async function buscarEdicoesDeCapa(termo, sinal) {
   const chave = chaveParaEditarCapa(termo);
   const anterior = edicoesDeCapaConsultadas.get(chave);
   if (anterior) return anterior;
+
+  const alvo = termo.replace(marcaVolumeCapa, "");
+  // Algumas editoras registram "Título 1", sem "vol.". Essa forma só é consultada se a primeira não trouxer o volume 1.
+  const consultas = /\b(?:vol(?:ume)?\.?|tomo|tome)\s*\d/i.test(termo) ? [termo] : [`${termo} vol 1`, `${termo} 1`];
+  /** @type {Map<string, CandidataDeCapa>} */
+  const encontradas = new Map();
+  let completa = true;
+  let volumeUmExplicito = false;
+  for (const [indice, consulta] of consultas.entries()) {
+    try {
+      for (const candidata of await consultarOpenLibrary(consulta, alvo, sinal)) {
+        if (candidata.fonte && (indice === 0 || candidata.volume === 1)) encontradas.set(candidata.fonte, candidata);
+      }
+    } catch (falha) {
+      if (sinal.aborted || !encontradas.size) throw falha;
+      completa = false;
+    }
+    volumeUmExplicito = [...encontradas.values()].some((capa) => capa.volume === 1 && !capa.volumeInferido);
+    if (volumeUmExplicito) break;
+  }
+
+  // Com um "Vol. 1" explícito, "Título 1" só acrescentaria o risco de trazer outra obra de mesmo nome.
+  const candidatas = [...encontradas.values()].filter((capa) => !volumeUmExplicito || !capa.volumeInferido)
+    .sort((a, b) => a.prioridade - b.prioridade).slice(0, 6);
+  if (completa) {
+    if (edicoesDeCapaConsultadas.size >= 60) edicoesDeCapaConsultadas.clear();
+    edicoesDeCapaConsultadas.set(chave, candidatas);
+  }
+  return candidatas;
+}
+
+/** @param {string} consulta @param {string} alvo @param {AbortSignal} sinal @returns {Promise<CandidataDeCapa[]>} */
+async function consultarOpenLibrary(consulta, alvo, sinal) {
   const agora = Date.now();
   const espera = Math.max(0, proximaConsultaDeCapa - agora);
   proximaConsultaDeCapa = agora + espera + 1100;
@@ -122,8 +159,6 @@ async function buscarEdicoesDeCapa(termo, sinal) {
   sinal.throwIfAborted();
 
   const url = new URL("https://openlibrary.org/search.json");
-  const alvo = termo.replace(marcaVolumeCapa, "");
-  const consulta = /\b(?:vol(?:ume)?\.?|tomo|tome)\s*\d/i.test(termo) ? termo : `${termo} vol 1`;
   url.search = new URLSearchParams({
     q: consulta, limit: "15",
     fields: "key,title,editions,editions.key,editions.title,editions.cover_i,editions.publisher,editions.isbn,editions.language",
@@ -135,18 +170,15 @@ async function buscarEdicoesDeCapa(termo, sinal) {
   const dados = await resposta.json();
   if (!Array.isArray(dados?.docs)) throw new Error("Resposta do Open Library inválida.");
 
-  /** @type {Map<string, CandidataDeCapa>} */
-  const encontradas = new Map();
+  /** @type {CandidataDeCapa[]} */
+  const candidatas = [];
   for (const obra of dados.docs) {
     if (!Array.isArray(obra?.editions?.docs)) continue;
     for (const edicao of obra.editions.docs) {
       const candidata = candidataDaEdicao(alvo, edicao);
-      if (candidata?.fonte) encontradas.set(candidata.fonte, candidata);
+      if (candidata) candidatas.push(candidata);
     }
   }
-  const candidatas = [...encontradas.values()].sort((a, b) => a.prioridade - b.prioridade).slice(0, 6);
-  if (edicoesDeCapaConsultadas.size >= 60) edicoesDeCapaConsultadas.clear();
-  edicoesDeCapaConsultadas.set(chave, candidatas);
   return candidatas;
 }
 
@@ -156,16 +188,22 @@ function candidataDaEdicao(alvo, edicao) {
     || typeof edicao.cover_i !== "number" || !Number.isSafeInteger(edicao.cover_i) || edicao.cover_i < 1) return;
   const marca = marcaVolumeCapa.exec(edicao.title);
   const titulo = marca ? edicao.title.slice(0, marca.index) : edicao.title;
-  if (chaveParaEditarCapa(titulo) !== chaveParaEditarCapa(alvo)) return;
+  const chaveTitulo = chaveParaEditarCapa(titulo);
+  const chaveAlvo = chaveParaEditarCapa(alvo);
+  // Sem "vol.", só o número 1 é lido como volume: outro número pode ser do nome de outra obra, como "Area 88".
+  const volumeInferido = !marca && chaveTitulo.startsWith(`${chaveAlvo} `)
+    && /^0{0,2}1$/.test(chaveTitulo.slice(chaveAlvo.length + 1));
+  if (chaveTitulo !== chaveAlvo && !volumeInferido) return;
 
   const coletanea = descricaoDeColetanea.test(edicao.title)
     || Boolean(marca && continuacaoDeVolumes.test(edicao.title.slice(marca.index + marca[0].length)));
-  const volume = marca && !coletanea ? Number(marca[1]) : undefined;
+  const volume = coletanea ? undefined : marca ? Number(marca[1]) : volumeInferido ? 1 : undefined;
   const idioma = Array.isArray(edicao.language) ? edicao.language[0] : undefined;
   return {
     titulo: edicao.title,
     imagem: `https://covers.openlibrary.org/b/id/${edicao.cover_i}-M.jpg?default=false`,
     volume,
+    volumeInferido,
     coletanea,
     editora: Array.isArray(edicao.publisher) ? edicao.publisher[0] : undefined,
     isbn: Array.isArray(edicao.isbn) ? edicao.isbn.find((codigo) => /^\d{13}$/.test(codigo)) : undefined,
