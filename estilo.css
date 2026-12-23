@@ -258,7 +258,7 @@ dialog::backdrop { background: #000000b3; }
 #aviso-dados-manga:empty { margin-bottom: -0.5rem; }
 #form-adicionar .acoes-dialogo { border-top: 1px solid var(--traco-leve); }
 
-/* No computador, só para as obras abertas em "Continuar lendo". No celular, a janela ocupa a tela toda. */
+/* No computador, só para as obras abertas fora do catálogo. No celular, a janela ocupa a tela toda. */
 #detalhes-celular { width: min(30rem, calc(100% - 2rem)); max-height: calc(100dvh - 4rem); padding: 0; }
 html { scrollbar-gutter: stable; }
 body:has(#detalhes-celular[open]) { overflow: hidden; }

@@ -128,10 +128,13 @@ voltar.addEventListener("click", () => {
   erro.hidden = true;
   mostrarColecaoSalva();
 });
-// Fechar o menu antes da ação devolve o foco ao botão dele, e é para lá que cada janela volta ao fechar.
+// O menu fecha antes da ação, com o foco no botão dele: é para lá que cada janela volta ao fechar.
 // "Preencher capas" não o fecha, porque o andamento aparece ali mesmo.
 menuManutencao.addEventListener("click", (evento) => {
-  if (evento.target.closest("button:not(#preencher-capas)")) menuManutencao.hidePopover();
+  if (!evento.target.closest("button:not(#preencher-capas)")) return;
+  menuManutencao.hidePopover();
+  // No Safari, o clique não dá foco ao botão, e fechar o menu não teria para onde devolvê-lo.
+  abrirManutencao.focus({ preventScroll: true });
 }, true);
 document.querySelector("#importar-planilha").addEventListener("click", () => arquivo.click());
 abrirManutencao.hidden = document.querySelector("#dica-backup").hidden = !podeSalvar;
@@ -575,7 +578,7 @@ function configurarCadastroAssistido() {
     const item = document.createElement("li");
     const botao = criarBotao("", () => escolherCapa(capaEscolhida?.imagem === capa.imagem ? null : capa));
     botao.dataset.imagem = capa.imagem;
-    botao.title = descreverCapa(capa);
+    botao.title = `${capa.titulo} · ${descreverCapa(capa)}`;
     const miniatura = criarMiniatura(capa.imagem);
     miniatura.querySelector("img").addEventListener("error", () => {
       item.remove();
@@ -1037,11 +1040,14 @@ function configurarSeletorDeCapa() {
         ["Pulados por alteração na coleção", resultadosLote.ignoradas], ["Consultas não concluídas", obras.length - consultadas],
       ].filter(([, quantidade]) => quantidade).map(([rotulo, quantidade]) => `${rotulo}: ${quantidade}.`);
       const interrupcao = erroAoGravar ? " Não foi possível continuar gravando na coleção."
-        : controle.signal.aborted || geracao !== importacaoAtual ? " Busca interrompida."
+        : controle.signal.aborted ? " Busca interrompida."
           : resultadosLote.falhaConsulta ? " Tente as consultas que falharam novamente mais tarde." : "";
-      progressoLote.textContent = [resumo, ...motivos].join(" ") + interrupcao;
+      // Depois de uma importação ou restauração, a contagem seria de outra coleção, e o aviso dela continua valendo.
+      const mesmaColecao = geracao === importacaoAtual;
+      progressoLote.textContent = mesmaColecao ? [resumo, ...motivos].join(" ") + interrupcao
+        : "Busca de capas interrompida pela importação ou pela restauração.";
       // Com o menu fechado, ninguém veria que a busca terminou.
-      if (!menuManutencao.matches(":popover-open")) mensagemLeitura.textContent = progressoLote.textContent;
+      if (mesmaColecao && !menuManutencao.matches(":popover-open")) mensagemLeitura.textContent = progressoLote.textContent;
     }
   }
 
@@ -1283,10 +1289,14 @@ function configurarConferencia() {
     }).join(" ");
   }
 
+  /** @returns {string} vazio se nenhuma fonte recusou uma obra */
+  function descreverRecusadas() {
+    return recusadas.size ? `Obras sem resposta das fontes: ${recusadas.size}. Elas voltam à fila com Conferir agora ou ao reabrir o app.` : "";
+  }
+
   /** @returns {string} quantidades por marca e onde achar as obras a revisar */
   function descreverResumo() {
-    return ["Conferência concluída.", descreverMarcas(),
-      recusadas.size ? `Obras sem resposta das fontes: ${recusadas.size}. Elas voltam à fila quando o app for reaberto.` : "",
+    return ["Conferência concluída.", descreverMarcas(), descreverRecusadas(),
       catalogo.some((manga) => contagensARevisar(manga).length) ? "Abra Conferir volumes e capítulos, em Manutenção, para ver as obras a revisar." : "",
     ].filter(Boolean).join(" ");
   }
@@ -1429,9 +1439,9 @@ function configurarConferencia() {
       : "Os títulos da sua coleção irão para a Kitsu e a Wikipédia em inglês; nada mais é enviado. Depois da primeira vez, o app confere sozinho as obras novas e, a cada 30 dias, as que ainda podem mudar.";
     const quantidades = catalogo.some((manga) => manga.conferencia) ? descreverMarcas() : "";
     estado.setAttribute("aria-busy", String(!!lote));
-    // Se a conferência parou antes do fim, o motivo vem antes das quantidades: na página, ele ficaria atrás da janela.
+    // O que parou ou ficou sem resposta vem antes das quantidades: na página, ficaria atrás da janela.
     const parada = comResumo ? "" : andamento.textContent;
-    estado.textContent = lote ? parada : [parada, quantidades].filter(Boolean).join(" ");
+    estado.textContent = lote ? parada : [parada, descreverRecusadas(), quantidades].filter(Boolean).join(" ");
     let faltam = recusadas.size > 0;
     try {
       faltam ||= pendentes().length > 0;

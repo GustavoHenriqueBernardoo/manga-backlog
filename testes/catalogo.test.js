@@ -117,21 +117,23 @@ test("sem internet, uma capa que não carrega não vira pendência", () => {
   Object.assign(app, originais);
 });
 
-test("escolher um item fecha o menu antes da ação, menos o preenchimento de capas", () => {
-  // Na fase de captura (`true`), o foco volta ao botão do menu antes de a janela abrir, e é para ele que ela o devolve.
+test("escolher um item fecha o menu e leva o foco ao botão antes da ação, menos no preenchimento de capas", () => {
+  // Na fase de captura (`true`), o foco chega ao botão do menu antes de a janela abrir, e é para ele que ela o devolve.
   const acao = /^menuManutencao\.addEventListener\("click"[\s\S]*?^\}, true\);$/m.exec(codigoApp);
   assert.ok(acao);
   /** @param {string} id botão que contém o ponto clicado; vazio para a borda do menu */
   const fecha = (id) => {
-    let fechou = false;
+    /** @type {string[]} */
+    const passos = [];
     /** @type {Function} */
     let aoClicar = () => {};
-    app.menuManutencao = { hidePopover: () => { fechou = true; }, addEventListener: (/** @type {string} */ _tipo, /** @type {Function} */ ouvinte) => { aoClicar = ouvinte; } };
+    app.abrirManutencao = { focus: () => { passos.push("foco"); } };
+    app.menuManutencao = { hidePopover: () => { passos.push("fechou"); }, addEventListener: (/** @type {string} */ _tipo, /** @type {Function} */ ouvinte) => { aoClicar = ouvinte; } };
     runInContext(acao[0], app);
     aoClicar({ target: { closest: (/** @type {string} */ seletor) => (id && !(seletor === "button:not(#preencher-capas)" && id === "preencher-capas") ? {} : null) } });
-    return fechou;
+    return passos.join();
   };
-  assert.deepEqual(["revisar-capas", "abrir-backup", "preencher-capas", ""].map(fecha), [true, true, false, false]);
+  assert.deepEqual(["revisar-capas", "abrir-backup", "preencher-capas", ""].map(fecha), ["fechou,foco", "fechou,foco", "", ""]);
 });
 
 test("com uma coleção salva, importar fica só no menu, que abre a escolha do arquivo", () => {

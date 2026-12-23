@@ -1191,6 +1191,15 @@ test("a janela da conferência diz por que ela parou, junto das quantidades", as
     pagina("#desligar-contagens").acionar();
     assert.match(estado(), /^Conferência automática desligada\. .* Volumes: /);
   });
+  await t.test("DEF-16: obras recusadas pela fonte, com e sem outras já conferidas", async () => {
+    const recusada = { "Obra 1": { status: 400 } };
+    const aviso = "Obras sem resposta das fontes: 1. Elas voltam à fila com Conferir agora ou ao reabrir o app.";
+    const sozinha = await abrirEConferir({ mangas: obrasDeEnsaio(1), kitsu: recusada });
+    assert.equal(sozinha.estado(), aviso);
+    assert.ok(sozinha.mensagem().includes(aviso));
+    const comOutra = await abrirEConferir({ mangas: [conferida, ...obrasDeEnsaio(1)], kitsu: recusada });
+    assert.ok(comOutra.estado().startsWith(`${aviso} Volumes: conferido 1 `), comOutra.estado());
+  });
   await t.test("parou com a janela fechada", async () => {
     const { conferidor, terminar, pagina } = simularConferidor({ mangas: obrasDeEnsaio(1), autorizada: true, kitsu: semRede });
     conferidor.continuar();

@@ -135,8 +135,8 @@ test("escolher a obra já mostra as capas, com o volume 1 primeiro e a da série
   assert.deepEqual(capas(), ["Vol. 1 · Português", "Vol. 1 · Inglês", "Vol. 2 · Inglês", "Volume não confirmado"]);
   assert.equal(estado(), "O volume 1 vem primeiro.");
   assert.equal(cadastro.capa(), null, "Nenhuma vem escolhida.");
-  assert.equal(opcoes()[0].title, "Vol. 1 · Editora · Português · ISBN 9780000000000 · Open Library");
-  assert.equal(opcoes()[3].title, "Volume não confirmado · Kitsu");
+  assert.equal(opcoes()[0].title, "Ensaio · Vol. 1 · Editora · Português · ISBN 9780000000000 · Open Library");
+  assert.equal(opcoes()[3].title, "Ensaio Nihongo · Volume não confirmado · Kitsu");
   assert.equal(naPagina("#buscar-capa-cadastro").textContent, "Buscar outra capa");
   assert.match(naPagina("#estado-busca-manga").textContent, /^Obra selecionada: Ensaio Nihongo\. Escolha a capa/);
 });

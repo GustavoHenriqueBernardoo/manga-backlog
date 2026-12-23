@@ -659,34 +659,28 @@ test("um passo no cartão não tira nenhum outro do lugar", () => {
   assert.ok(antes.length === 3 && cartoes().every((cartao, indice) => cartao === antes[indice]), "Mudar uma obra fora da leitura também não mexe neles.");
 });
 
-for (const menuAberto of [true, false]) test(`Preencher capas verificadas troca só a imagem, sem refazer cartões, botões nem detalhes; menu ${menuAberto ? "aberto" : "fechado"}`, async () => {
-  const [a, b] = [porVolume("2", { id: "a", titulo: "Ensaio A" }), porVolume("12", { id: "b", titulo: "Ensaio B" })];
-  const { pagina, entradas, cartoes } = abrirListas([a, b]);
-  pagina.atualizarObraVisivel({ ...b, situacaoPessoal: "Já li" }, true);
-  const antes = [...entradas(), ...cartoes()];
-  const [capaA, capaB] = [1, 2].map((numero) => `https://covers.openlibrary.org/b/id/${numero}-M.jpg?default=false`);
+/**
+ * Listas simuladas com o seletor de capas do próprio app, pronto para "Preencher capas verificadas".
+ * @param {Obra[]} obras @param {boolean} menuAberto
+ * @param {(titulo: string, pagina: Record<string, any>, elemento: (seletor: string) => any) => any[]} buscar edições de capa de cada título
+ */
+function abrirPreenchimento(obras, menuAberto, buscar) {
+  const listas = abrirListas(obras);
+  const { pagina } = listas;
   const criarElemento = () => ({ addEventListener(/** @type {string} */ tipo, /** @type {Function} */ acao) { Object.assign(this, { [tipo]: acao }); } });
   /** @type {Map<string, any>} */
   const elementos = new Map();
   const elemento = (/** @type {string} */ seletor) => elementos.get(seletor)
     ?? elementos.set(seletor, { ...criarElemento(), dataset: {}, elements: { termo: criarElemento(), pendente: criarElemento() } }).get(seletor);
-  const detalhes = { miniatura: "", refeitos: 0, fundos: 0, /** @type {string[]} */ pendentes: [] };
-  /** @type {string[]} */
-  const noMenu = [];
+  const detalhes = { miniatura: "", refeitos: 0, fundos: 0 };
   runInContext(codigoCapas, pagina);
   Object.assign(pagina, {
     abrirManutencao: {}, mensagemLeitura: { textContent: "" }, menuManutencao: { matches: () => menuAberto, querySelectorAll: () => [elemento("#revisar-capas")].filter((item) => !item.hidden) },
     document: { querySelector: elemento }, URL, AbortController, capasIndisponiveis: new Map(), importacaoAtual: 0, podeSalvar: true, importando: false, colecaoEmPrevia: null,
-    obraAberta: a, abertosPelaLeitura: true, origemDetalhes: cartoes()[0].firstElementChild,
     detalhesObra: { querySelector: () => ({ replaceWith: (/** @type {string} */ nova) => { detalhes.miniatura = nova; } }) },
     renderizarDetalhes: () => { detalhes.refeitos += 1; }, atualizarFundo: () => { detalhes.fundos += 1; },
     miniaturaDaObra: (/** @type {Obra} */ obra) => obra.capa, verificarImagemDeCapa: async () => true, primeiroVolumeSemAmbiguidade: (/** @type {any[]} */ [edicao]) => edicao,
-    buscarEdicoesDeCapa: async (/** @type {string} */ titulo) => {
-      detalhes.pendentes.push(elemento("#revisar-capas span").textContent);
-      noMenu.push(pagina.abrirManutencao.textContent, elemento("#preencher-capas span").textContent);
-      assert.equal(elemento("#preencher-capas small").hidden, true, "A explicação de preencher não vale para parar.");
-      return [{ imagem: titulo === "Ensaio A" ? capaA : capaB, volume: 1 }];
-    },
+    buscarEdicoesDeCapa: async (/** @type {string} */ titulo) => buscar(titulo, pagina, elemento),
     editarObraSalva: (/** @type {string} */ id, /** @type {(obra: Obra) => void} */ editar) => {
       const salva = structuredClone(pagina.catalogo.find((/** @type {Obra} */ obra) => obra.id === id));
       editar(salva);
@@ -694,11 +688,28 @@ for (const menuAberto of [true, false]) test(`Preencher capas verificadas troca 
     },
   });
   pagina.seletorDeCapa = pagina.configurarSeletorDeCapa();
+  return { ...listas, elemento, detalhes };
+}
+
+for (const menuAberto of [true, false]) test(`Preencher capas verificadas troca só a imagem, sem refazer cartões, botões nem detalhes; menu ${menuAberto ? "aberto" : "fechado"}`, async () => {
+  const [a, b] = [porVolume("2", { id: "a", titulo: "Ensaio A" }), porVolume("12", { id: "b", titulo: "Ensaio B" })];
+  const [capaA, capaB] = [1, 2].map((numero) => `https://covers.openlibrary.org/b/id/${numero}-M.jpg?default=false`);
+  /** @type {string[]} */
+  const noMenu = [];
+  const { pagina, entradas, cartoes, elemento, detalhes } = abrirPreenchimento([a, b], menuAberto, (titulo, { abrirManutencao }, noItem) => {
+    noMenu.push(abrirManutencao.textContent, noItem("#revisar-capas span").textContent, noItem("#preencher-capas span").textContent);
+    assert.equal(noItem("#preencher-capas small").hidden, true, "A explicação de preencher não vale para parar.");
+    return [{ imagem: titulo === "Ensaio A" ? capaA : capaB, volume: 1 }];
+  });
+  pagina.atualizarObraVisivel({ ...b, situacaoPessoal: "Já li" }, true);
+  const antes = [...entradas(), ...cartoes()];
+  Object.assign(pagina, { obraAberta: a, abertosPelaLeitura: true, origemDetalhes: cartoes()[0].firstElementChild });
+  detalhes.fundos = 0;
   await elemento("#preencher-capas").click();
   assert.match(elemento("#progresso-capas").textContent, /^Capas de volume 1 preenchidas: 2\. Títulos ainda pendentes: 0\.$/);
   assert.equal(pagina.mensagemLeitura.textContent, menuAberto ? "" : elemento("#progresso-capas").textContent, "Com o menu fechado, o fim da busca aparece no catálogo.");
-  assert.deepEqual(detalhes, { miniatura: capaA, refeitos: 0, fundos: 2, pendentes: ["Revisar capas pendentes (2)", "Revisar capas pendentes (1)"] });
-  assert.deepEqual(noMenu, ["Manutenção (2)", "Parar busca de capas", "Manutenção (1)", "Parar busca de capas"], "O número do menu acompanha a busca.");
+  assert.deepEqual(detalhes, { miniatura: capaA, refeitos: 0, fundos: 2 });
+  assert.deepEqual(noMenu, ["Manutenção (2)", "Revisar capas pendentes (2)", "Parar busca de capas", "Manutenção (1)", "Revisar capas pendentes (1)", "Parar busca de capas"], "Os números acompanham a busca.");
   assert.deepEqual([pagina.abrirManutencao.textContent, elemento("#preencher-capas span").textContent, elemento("#preencher-capas").hidden], ["Manutenção", "Preencher capas verificadas", true]);
   assert.equal(elemento("#preencher-capas small").hidden, false);
   const depois = [...entradas(), ...cartoes()];
@@ -706,6 +717,25 @@ for (const menuAberto of [true, false]) test(`Preencher capas verificadas troca 
   assert.deepEqual(depois.map((item) => item.miniatura), [capaA, capaB, capaA, capaB]);
   assert.deepEqual(depois.map((item) => item.obra.capa), [capaA, capaB, capaA, capaB], "Os botões abrem a obra já com a capa.");
   assert.equal(pagina.origemDetalhes, cartoes()[0].firstElementChild, "Ao fechar a janela, o foco ainda tem para onde voltar.");
+});
+
+test("busca de capas interrompida", async (t) => {
+  const obras = [porVolume("2", { id: "a", titulo: "Ensaio A" }), porVolume("3", { id: "b", titulo: "Ensaio B" })];
+  await t.test("DEF-17: outra coleção no meio da busca não perde o aviso dela", async () => {
+    const { pagina, elemento } = abrirPreenchimento(obras, false, (_titulo, naPagina) => {
+      naPagina.importacaoAtual += 1;
+      naPagina.mensagemLeitura.textContent = "Backup restaurado neste navegador.";
+      return [];
+    });
+    await elemento("#preencher-capas").click();
+    assert.equal(pagina.mensagemLeitura.textContent, "Backup restaurado neste navegador.");
+    assert.equal(elemento("#progresso-capas").textContent, "Busca de capas interrompida pela importação ou pela restauração.", "A contagem seria de outra coleção.");
+  });
+  await t.test("pela pessoa, com o resumo do que faltou", async () => {
+    const { elemento } = abrirPreenchimento(obras, true, (_titulo, _pagina, noItem) => { noItem("#preencher-capas").click(); return []; });
+    await elemento("#preencher-capas").click();
+    assert.equal(elemento("#progresso-capas").textContent, "Capas de volume 1 preenchidas: 0. Títulos ainda pendentes: 2. Consultas não concluídas: 2. Busca interrompida.");
+  });
 });
 
 test("fora do cartão, a obra começada entra em Continuar lendo e a terminada sai", () => {
