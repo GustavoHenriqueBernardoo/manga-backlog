@@ -511,6 +511,8 @@ test("capítulos e tempo da obra inteira não são divididos só pelos volumes a
     ["sem os capítulos na coleção", conferir(noQuinto("14", { capitulos: "" }), kingdom), kingdomInteira],
     ["nenhum número de capítulos, só o tempo", conferir(noQuinto("", { capitulos: "", tempo: "20 h" }), fatos({ completa: false, japoneses: 20, americanos: 15 })),
       ["Faltam 10 volumes publicados", "10 h para ficar em dia (estimativa)", "1 h por volume"]],
+    ["contagem antiga de obra sem edição americana", conferir(noQuinto("10", { capitulos: "", tempo: "24 h" }), fatos({ completa: false, japoneses: 24, kitsuVolumes: 11, ultimoCapitulo: 240 })),
+      ["Faltam 5 volumes publicados", "≈ 50 capítulos", "5 h para ficar em dia (estimativa)", "1 h por volume"]],
     ["edição escolhida pela pessoa", escolher(conferir(noQuinto("10"), kingdom), 14), kingdomInteira],
     ["coleção só com os capítulos e o tempo da edição americana", conferir(noQuinto("14", { capitulos: "150", tempo: "25 h" }), kingdom),
       ["Faltam 9 volumes publicados", "≈ 100 capítulos", "16 h 37 para ficar em dia (estimativa)", "1 h 51 por volume"]],
