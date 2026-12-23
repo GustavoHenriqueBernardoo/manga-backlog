@@ -2121,8 +2121,8 @@ function parteDaObra(manga, capitulos) {
   const daObra = reunida ? japoneses * livros / americanos : japoneses;
   // Um total que nenhuma fonte informa pode ser de livros maiores, que já trazem a obra inteira.
   const divisaoConhecida = edicao || reunida || total === americanos || (!manual && completa === false);
-  if (!total || !divisaoConhecida || !(total < daObra)) return 1;
-  const parte = total / daObra;
+  const parte = (total ?? 0) / daObra;
+  if (!divisaoConhecida || !(parte > 0 && parte < 1)) return 1;
   // Mais perto do fim da edição que do último capítulo conhecido, o número já é só desses volumes.
   const ultimo = ultimoCapitulo ?? kitsuCapitulos;
   return capitulos && ultimo && capitulos * 2 <= ultimo * (1 + parte) ? 1 : parte;

@@ -545,6 +545,12 @@ test("capítulos e tempo da obra inteira não são divididos só pelos volumes a
       ["Faltam 7 volumes", "≈ 140 capítulos", "14 h restantes (estimativa)", "2 h por volume"]],
     ["quem lê a edição japonesa", conferir(noQuinto("81"), kingdom),
       ["Faltam 76 volumes publicados", "≈ 842 capítulos", "140 h 44 para ficar em dia (estimativa)", "1 h 51 por volume"]],
+    ["livros sem os volumes que reúnem, num backup editado", conferir(completa("7"), { ...climber, americanos: null }),
+      ["Faltam 2 volumes", "≈ 49 capítulos", "4 h 17 restantes (estimativa)", "2 h 09 por volume"]],
+    ["o mesmo, para quem registra por capítulo", conferir(completa("7", noCapitulo("30")), { ...climber, americanos: null }),
+      ["Faltam 140 capítulos", "≈ 6 volumes", "12 h 21 restantes (estimativa)", "5 min por capítulo"]],
+    ["coleção com mais volumes que a edição japonesa conhecida", conferir(noQuinto("90", { capitulos: "" }), { ...kingdom, ultimoCapitulo: null }),
+      ["Faltam 85 volumes publicados", "141 h 40 para ficar em dia (estimativa)", "1 h 40 por volume"]],
     ["fonte que deixou de informar os livros", conferir(conferir(completa("7"), climber), { ...climber, livros: null }),
       ["Faltam 2 volumes", "≈ 49 capítulos", "4 h 17 restantes (estimativa)", "2 h 09 por volume"]],
   ];
