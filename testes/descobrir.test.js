@@ -13,7 +13,7 @@ const { createContext, runInContext } = require("node:vm");
 const [codigoApp, codigoCapas, codigoContagens, pagina, estilo] = ["app.js", "capas.js", "contagens.js", "index.html", "estilo.css"]
   .map((nome) => readFileSync(join(__dirname, "..", nome), "utf8").replaceAll("\r\n", "\n"));
 // O app.js depende da página; por isso só as declarações são carregadas, sem executar o início do app.
-const constantes = ["publicacoes", "situacoesLeitura", "unidadesProgresso", "obrasPorLista", "listasDeDescobrir"].map((nome) => {
+const constantes = ["publicacoes", "situacoesLeitura", "unidadesProgresso", "ordemAlfabetica", "obrasPorLista", "anoPassado", "maximoDeBases", "listasDeDescobrir"].map((nome) => {
   const trecho = new RegExp(`^const ${nome} = [\\s\\S]*?;$`, "m").exec(codigoApp);
   assert.ok(trecho, `A constante ${nome} não foi encontrada em app.js.`);
   return trecho[0];
@@ -45,7 +45,7 @@ const fora = (/** @type {number} */ status = 503) => { throw Object.assign(new E
  * @param {Dados} [ambiente]
  */
 function carregarApp({ mangaBaka = () => fora(), busca = () => fora(), codigos = () => fora(), lista = () => fora() } = {}, ambiente = {}) {
-  /** @type {{fonte: string, parametros: Dados, opcoes: Dados}[]} */
+  /** @type {{fonte: string, caminho: string, parametros: Dados, opcoes: Dados}[]} */
   const pedidos = [];
   /** @type {number[]} */
   const prazos = [];
@@ -53,8 +53,10 @@ function carregarApp({ mangaBaka = () => fora(), busca = () => fora(), codigos =
   const vencer = new Map();
   const fetch = async (/** @type {URL} */ endereco, /** @type {Dados} */ opcoes) => {
     const parametros = Object.fromEntries(endereco.searchParams);
+    // As sugestões repetem `series`, uma por obra.
+    if (endereco.pathname.endsWith("/mix")) parametros.series = endereco.searchParams.getAll("series").join(",");
     const fonte = { "api.mangabaka.org": "MangaBaka", "kitsu.app": "Kitsu" }[endereco.host] ?? endereco.host;
-    pedidos.push({ fonte, parametros, opcoes });
+    pedidos.push({ fonte, caminho: endereco.pathname, parametros, opcoes });
     const responder = fonte === "MangaBaka" ? mangaBaka : "filter[id]" in parametros ? codigos : "filter[text]" in parametros ? busca : lista;
     try {
       const dados = await responder(endereco, opcoes);
@@ -313,7 +315,7 @@ class Elemento {
   /** @param {string} tipo @param {Function} acao */
   addEventListener(tipo, acao) { (this.ouvintes[tipo] ??= []).push(acao); }
   /** @param {string} tipo @param {number} [timeStamp] */
-  acionar(tipo, timeStamp = 1e6) { for (const acao of this.ouvintes[tipo] ?? []) acao({ currentTarget: this, timeStamp }); }
+  acionar(tipo, timeStamp = 1e6) { for (const acao of this.ouvintes[tipo] ?? []) acao({ currentTarget: this, timeStamp, preventDefault() {} }); }
   showModal() { this.open = true; }
   close() { this.open = false; this.acionar("close"); }
   focus() { Elemento.emFoco = this; }
@@ -330,12 +332,15 @@ const paginaFicticia = (pagina, quantidade = 2) => ({
   fonte: "MangaBaka", temMais: true,
 });
 
-/** @param {(nome: string, pagina: number, fonte: string, sinal: AbortSignal) => any} listarObras @param {string[]} [colecao] títulos salvos */
-function abrirJanela(listarObras, colecao = []) {
+/**
+ * @param {(nome: string, pagina: number, fonte: string, sinal: AbortSignal) => any} listarObras @param {(string | Dados)[]} [colecao] títulos ou obras salvas
+ * @param {Dados} [fontes] `codigoNaMangaBaka` e `listarSugestoes`, de que "Para você" depende
+ */
+function abrirJanela(listarObras, colecao = [], fontes = {}) {
   /** @type {Map<string, any>} */
   const elementos = new Map();
   const naPagina = (/** @type {string} */ seletor) => elementos.get(seletor) ?? elementos.set(seletor, new Elemento()).get(seletor);
-  const abas = ["populares", "avaliados", "lancamentos"].map((aba) => Object.assign(new Elemento("button"), { dataset: { aba } }));
+  const abas = [...pagina.matchAll(/data-aba="(\w+)"/g)].map(([, aba]) => Object.assign(new Elemento("button"), { dataset: { aba } }));
   naPagina("#abas-descobrir").append(...abas);
   naPagina("#mais-obras").hidden = true;
   /** @type {[string, number, string][]} */
@@ -349,7 +354,8 @@ function abrirJanela(listarObras, colecao = []) {
   const { app } = carregarApp({}, {
     document: { querySelector: naPagina, createElement: (/** @type {string} */ tag) => new Elemento(tag), get activeElement() { return Elemento.emFoco; } },
     botaoDescobrir: naPagina("#abrir-descobrir"), dialogoAdicionar: naPagina("#dialog-adicionar"), podeSalvar: true, importando: false, colecaoEmPrevia: null,
-    colecaoSalva: { mangas: colecao.map((titulo) => ({ titulo })) }, Date: { now: () => agora },
+    colecaoSalva: { mangas: colecao.map((obra, i) => (typeof obra === "string" ? { id: `id-${i}`, titulo: obra } : { id: `id-${i}`, ...obra })) },
+    Date: class extends Date { static now() { return agora; } }, ...fontes,
     abrirCadastro: (/** @type {Dados} */ obra) => { escolhidas.push(obra); naPagina("#dialog-adicionar").open = true; },
     listarObras: async (/** @type {string} */ lista, /** @type {number} */ numero, /** @type {string} */ fonte, /** @type {AbortSignal} */ sinal) => {
       pedidos.push([lista, numero, fonte]);
@@ -362,7 +368,18 @@ function abrirJanela(listarObras, colecao = []) {
   return {
     app, abas, naPagina, pedidos, sinais, escolhidas, cartoes, dialogo: naPagina("#dialog-descobrir"), mais: naPagina("#mais-obras"),
     async abrir() { naPagina("#abrir-descobrir").acionar("click"); await respirar(); },
-    async trocar(/** @type {number} */ indice) { abas[indice].acionar("click"); await respirar(); },
+    async trocar(/** @type {string} */ nome) { abas.find(({ dataset }) => dataset.aba === nome)?.acionar("click"); await respirar(); },
+    async buscar() { naPagina("#form-sugestoes").acionar("submit"); await respirar(); },
+    /** @returns {string[]} */
+    bases: () => naPagina("#obras-escolhidas").children.map((/** @type {any} */ item) => item.textContent),
+    /** @param {string} titulo */
+    tirar(titulo) { naPagina("#obras-escolhidas").children.find((/** @type {any} */ item) => item.textContent === titulo).lastElementChild.acionar("click"); },
+    /** @param {string} titulo */
+    acrescentar(titulo) {
+      const lista = naPagina("#acrescentar-obra");
+      lista.value = lista.children.find((/** @type {any} */ opcao) => opcao.textContent === titulo)?.value;
+      naPagina("#confirmar-acrescentar").acionar("click");
+    },
     async pedirMais() { naPagina("#mais-obras").acionar("click"); await respirar(); },
     fechar: () => naPagina("#dialog-descobrir").close(),
     passar: (/** @type {number} */ ms) => { agora += ms; },
@@ -385,15 +402,15 @@ test("CA-42: nada é consultado antes de abrir, e cada lista só na primeira vez
   assert.equal(janela.dialogo.open, true);
   assert.deepEqual([janela.titulos(), janela.estado(), janela.mais.hidden, janela.mais.textContent], [["1. Obra 1", "2. Obra 2"], "2 obras", false, "Ver mais"]);
   assert.match(janela.explicacao(), /segundo a MangaBaka/);
-  await janela.trocar(2);
+  await janela.trocar("lancamentos");
   assert.equal(janela.pedidos.length, 1, "Os links não consultam nada.");
   assert.deepEqual([janela.naPagina("#lancamentos-brasil").hidden, janela.naPagina("#obras-descobrir").hidden, janela.naPagina("#credito-descobrir").hidden, janela.mais.hidden, janela.estado()], [false, true, true, true, ""]);
-  await janela.trocar(1);
+  await janela.trocar("avaliados");
   assert.deepEqual(janela.pedidos.at(-1), ["avaliados", 1, ""]);
   assert.match(janela.cartoes()[0].textContent, /91,5 de 100 · 1999Quero ler$/);
-  assert.deepEqual(janela.abas.map((/** @type {any} */ aba) => aba.atributos["aria-pressed"]), ["false", "true", "false"]);
+  assert.deepEqual(janela.abas.map((/** @type {any} */ aba) => aba.atributos["aria-pressed"]), ["false", "true", "false", "false", "false"]);
   janela.dialogo.scrollTop = 900;
-  await janela.trocar(0);
+  await janela.trocar("populares");
   assert.equal(janela.dialogo.scrollTop, 0);
   assert.match(janela.cartoes()[0].textContent, /Obra 11999 · ConcluídaQuero ler$/, "A posição de popularidade não é uma nota.");
   janela.fechar();
@@ -441,7 +458,7 @@ test("CA-43: a reserva é identificada, e a MangaBaka volta a ser consultada na 
   const janela = abrirJanela((_lista, numero) => ({ ...paginaFicticia(numero), fonte }));
   await janela.abrir();
   assert.match(janela.explicacao(), /^A MangaBaka não respondeu\. Esta é a lista da Kitsu/);
-  await janela.trocar(1);
+  await janela.trocar("avaliados");
   assert.match(janela.explicacao(), /^A MangaBaka não respondeu\..*5 mil leitores/);
   janela.fechar();
   fonte = "MangaBaka";
@@ -470,7 +487,7 @@ test("resposta que chega tarde não aparece na lista errada nem depois de fechar
     const responder = {};
     const janela = abrirJanela((lista) => new Promise((resolver) => { responder[lista] = resolver; }));
     await janela.abrir();
-    await janela.trocar(1);
+    await janela.trocar("avaliados");
     responder.populares(paginaFicticia(1));
     await respirar();
     assert.deepEqual([janela.titulos(), janela.estado()], [[], "Buscando obras…"]);
@@ -478,7 +495,7 @@ test("resposta que chega tarde não aparece na lista errada nem depois de fechar
     await respirar();
     assert.deepEqual(janela.titulos(), ["9. Obra 9", "10. Obra 10"]);
     assert.match(janela.cartoes()[0].textContent, /de 100/);
-    await janela.trocar(0);
+    await janela.trocar("populares");
     assert.deepEqual([janela.titulos(), janela.pedidos.length], [["1. Obra 1", "2. Obra 2"], 2]);
     assert.doesNotMatch(janela.cartoes()[0].textContent, /de 100/, "O cartão segue a lista dele, não a aba da vez.");
   });
@@ -614,12 +631,12 @@ test("CA-44: Quero ler só abre o cadastro; a marca vem depois de salvar", async
 test("CA-44: obra que está nas duas listas fica marcada nas duas, e o foco segue na que está à vista", async () => {
   const janela = abrirJanela((_lista, numero) => paginaFicticia(numero));
   await janela.abrir();
-  await janela.trocar(1);
+  await janela.trocar("avaliados");
   janela.cartoes()[0].lastElementChild.acionar("click");
   janela.salvar("Obra 1");
   assert.equal(Elemento.emFoco, janela.cartoes()[0].lastElementChild);
   assert.deepEqual(janela.acoes(), ["Na sua coleção", "Quero ler"]);
-  await janela.trocar(0);
+  await janela.trocar("populares");
   assert.deepEqual(janela.acoes(), ["Na sua coleção", "Quero ler"]);
 });
 
@@ -630,6 +647,270 @@ test("o nome oficial do Brasil aparece só quando é diferente do título", asyn
   assert.match(janela.cartoes()[0].textContent, /No Brasil: Obra Primeira/);
   assert.equal(janela.cartoes()[1].textContent, "Sem capa2. Obra 2Quero ler");
   assert.equal(janela.mais.hidden, true);
+});
+
+// ---------- Novidades
+
+test("CA-48: Novidades pede os mangás mais populares do ano passado para cá, também na reserva", async () => {
+  const desde = new Date().getFullYear() - 1;
+  const daMangaBaka = carregarApp({ mangaBaka: () => [naMangaBaka(1)], codigos: porCodigo([naKitsu(1, "Um")]) });
+  igual((await daMangaBaka.app.listarObras("novidades", 1, "", daMangaBaka.sinal)).obras.map((/** @type {Dados} */ { title, posicao }) => [title, posicao]), [["Um", 1]]);
+  assert.deepEqual([daMangaBaka.pedidos[0].caminho, daMangaBaka.pedidos[0].parametros], ["/v1/series/search", {
+    not_content_rating: "pornographic", type: "manga", sort_by: "popularity_asc", published_start_date_lower: `${desde}-01-01`, limit: "20", page: "1",
+  }], "Só o endereço que a MangaBaka declara estável.");
+  const daKitsu = carregarApp({ lista: () => [naKitsu(1, "Um")] });
+  assert.equal((await daKitsu.app.listarObras("novidades", 1, "", daKitsu.sinal)).fonte, "Kitsu");
+  assert.deepEqual(daKitsu.pedidos.at(-1)?.parametros, { "filter[subtype]": "manga", sort: "popularityRank", "filter[year]": `${desde}..`, "page[limit]": "20", "page[offset]": "0" });
+  let fonte = "MangaBaka";
+  const janela = abrirJanela((_lista, numero) => ({ ...paginaFicticia(numero), fonte }));
+  await janela.abrir();
+  await janela.trocar("novidades");
+  assert.deepEqual(janela.pedidos.at(-1), ["novidades", 1, ""]);
+  assert.match(janela.explicacao(), new RegExp(`de ${desde} para cá.*segundo a MangaBaka`));
+  assert.doesNotMatch(janela.cartoes()[0].textContent, /de 100/);
+  janela.fechar();
+  fonte = "Kitsu";
+  janela.passar(2 * 24 * 60 * 60 * 1000);
+  await janela.abrir();
+  assert.match(janela.explicacao(), new RegExp(`^A MangaBaka não respondeu\\. Esta é a lista da Kitsu.*de ${desde} para cá`));
+});
+
+// ---------- Para você
+
+/** @param {string} titulo @param {Dados} [dados] @returns {Dados} obra da coleção */
+const salva = (titulo, dados = {}) => ({ titulo, situacao: "Próximos", ...dados });
+/** @param {string[]} titulos @returns {Dados[]} sugestões já com os dados da Kitsu */
+const sugeridas = (...titulos) => titulos.map((title) => ({ id: title, title, outrosTitulos: [`${title} em inglês`], inicio: "2001-01-01", status: "Complete", nota: 80, noBrasil: "" }));
+
+/**
+ * Janela já em "Para você", com as fontes anotadas.
+ * @param {Dados[]} colecao @param {(pagina: number, codigos: number[]) => any} [responder] @param {(titulo: string) => any} [codigo]
+ */
+async function abrirSugestoes(colecao, responder = () => ({ obras: sugeridas("Nova"), temMais: false }), codigo = (titulo) => titulo.length) {
+  /** @type {any[]} */
+  const enviados = [];
+  const janela = abrirJanela((_lista, numero) => paginaFicticia(numero), colecao, {
+    codigoNaMangaBaka: async (/** @type {string} */ titulo) => { enviados.push(titulo); return codigo(titulo); },
+    listarSugestoes: async (/** @type {number[]} */ codigos, /** @type {number} */ numero) => { enviados.push([[...codigos], numero]); return responder(numero, codigos); },
+  });
+  await janela.abrir();
+  await janela.trocar("sugestoes");
+  return { ...janela, enviados, resultado: () => janela.naPagina("#resultado-sugestoes").textContent, formulario: janela.naPagina("#form-sugestoes") };
+}
+
+test("CA-49: nada da coleção sai antes do toque, e só saem os títulos e os códigos das obras mostradas", async () => {
+  const janela = await abrirSugestoes([salva("Um", { nota: 9, anotacoes: "segredo" }), salva("Dois", { nota: 8 }), salva("Fora")]);
+  assert.deepEqual([janela.enviados, janela.pedidos.length, janela.formulario.hidden], [[], 1, false]);
+  assert.deepEqual([janela.bases(), janela.titulos(), janela.estado(), janela.mais.hidden, janela.resultado()], [["Um", "Dois"], [], "", true, ""]);
+  assert.match(janela.explicacao(), /Ao tocar em Buscar sugestões, só os títulos e os códigos delas vão para a MangaBaka\. Notas, anotações e progresso não saem do app\./);
+  await janela.trocar("populares");
+  assert.equal(janela.formulario.hidden, true);
+  await janela.trocar("sugestoes");
+  janela.fechar();
+  await janela.abrir();
+  assert.deepEqual(janela.enviados, [], "Trocar de aba ou reabrir também não envia.");
+  await janela.buscar();
+  assert.deepEqual(janela.enviados, ["Um", "Dois", [[2, 4], 1]]);
+  assert.deepEqual([janela.titulos(), janela.estado(), janela.resultado()], [["Nova"], "1 obra", "Parecidos com Um e Dois."], "Sem posição no título.");
+});
+
+test("CA-49: o pedido de sugestões leva só os códigos, sem cookies nem o endereço da página", async () => {
+  const { app, pedidos, sinal } = carregarApp({
+    mangaBaka: () => ({ data: [{ score: 1, series: naMangaBaka(3, [nome("Três", "pt-br")]) }, { series: null }, null, { series: naMangaBaka(null) }, { series: naMangaBaka(1) }], pagination: { next: "x" } }),
+    codigos: porCodigo([naKitsu(1, "Um"), naKitsu(3, "San")]),
+  });
+  const { obras, temMais } = await app.listarSugestoes([1692, 1566], 2, sinal);
+  igual(obras.map((/** @type {Dados} */ { title, noBrasil, posicao = null }) => [title, noBrasil, posicao]), [["San", "Três", null], ["Um", "", null]]);
+  assert.equal(temMais, true);
+  assert.deepEqual([pedidos[0].caminho, pedidos[0].parametros], ["/v2/series/mix", { not_content_rating: "pornographic", type: "manga", limit: "20", page: "2", series: "1692,1566" }]);
+  for (const { opcoes } of pedidos) assert.deepEqual([opcoes.credentials, opcoes.referrerPolicy, opcoes.body, opcoes.headers], ["omit", "no-referrer", undefined, undefined]);
+});
+
+test("CA-49: a obra só é reconhecida por um nome igual, e o mangá vem antes de homônimos", async (t) => {
+  /** @param {string} titulo @param {any[]} registros */
+  const procurar = async (titulo, registros) => {
+    const { app, pedidos, sinal } = carregarApp({ mangaBaka: () => registros });
+    return { codigo: await app.codigoNaMangaBaka(titulo, sinal), pedidos };
+  };
+  const obra = (/** @type {any} */ id, /** @type {string} */ type, /** @type {Dados[]} */ ...titles) => ({ id, type, titles, source: {} });
+  await t.test("nome igual em qualquer idioma, sem pontuação nem acento", async () => {
+    const { codigo, pedidos } = await procurar("Ensaios do Céu!", [obra(5, "manga", nome("Ensaios do Céu: Depois")), obra(6, "manga", nome("Trial"), nome("ENSAIOS DO CEU", "pt-br"))]);
+    assert.equal(codigo, 6, "Não precisa de código na Kitsu.");
+    assert.deepEqual([pedidos.length, pedidos[0].caminho, pedidos[0].parametros], [1, "/v1/series/search", { not_content_rating: "pornographic", q: "Ensaios do Céu!", limit: "5" }]);
+  });
+  await t.test("homônimos", async () => {
+    const [romance, manhwa, manga] = [obra(1, "novel", nome("Ensaio")), obra(2, "manhwa", nome("Ensaio")), obra(3, "manga", nome("Ensaio"))];
+    assert.deepEqual([(await procurar("Ensaio", [romance, manhwa, manga])).codigo, (await procurar("Ensaio", [romance, manhwa])).codigo, (await procurar("Ensaio", [romance])).codigo], [3, 2, 1]);
+  });
+  await t.test("parecida, sem resposta ou com registro estranho não vale", async () => {
+    for (const registros of [[], [obra(1, "manga", nome("Ensaio 2"))], [null, 3, {}, obra("7", "manga", nome("Ensaio")), obra(0, "manga", nome("Ensaio")), { id: 9, titles: "Ensaio" }]]) {
+      assert.equal((await procurar("Ensaio", registros)).codigo, null);
+    }
+  });
+  await t.test("título com dois nomes ou etiqueta é procurado como na busca de capas; só sinais não é procurado", async () => {
+    assert.equal((await procurar("My Hero Academia (Boku no Hero Academia) 🆕", [])).pedidos[0].parametros.q, "My Hero Academia");
+    assert.deepEqual([(await procurar("?!", [])).codigo, (await procurar("?!", [])).pedidos.length], [null, 0]);
+  });
+});
+
+test("CA-50: a proposta traz as maiores notas e depois as leituras mais recentes, no máximo cinco", () => {
+  const { app } = carregarApp();
+  const propor = (/** @type {Dados[]} */ mangas) => Array.from(app.obrasParaSugerir(mangas), (/** @type {Dados} */ { titulo }) => titulo);
+  const lida = (/** @type {string} */ titulo, /** @type {string} */ conclusao, dados = {}) => salva(titulo, { situacao: "Já li", conclusao, ...dados });
+  assert.deepEqual(propor([]), []);
+  assert.deepEqual(propor([salva("Quero ler"), salva("Prioridade", { situacao: "Prioridade" }), lida("Não gostei", "2026-01-01", { nota: 3 }), lida("Zero", "2026-01-01", { nota: 0 })]), []);
+  assert.deepEqual(propor([lida("Antiga", "2020-01-01"), lida("Sem data", ""), lida("Nova", "15/03/2026"), salva("Lendo", { situacao: "Lendo", inicioPessoal: "2026-05-01" }), lida("Sete", "", { nota: 7 }), lida("Seis e meio", "2026-06-01", { nota: 6.5 }), lida("Dez", "", { nota: 10 })]),
+    ["Dez", "Sete", "Lendo", "Nova", "Antiga"]);
+  assert.deepEqual(propor([lida("Um", "2024-01-01", { nota: 9 }), lida("Dois", "2025-01-01", { nota: 9 }), lida("Três", "", { nota: 9.5 })]), ["Três", "Dois", "Um"], "No empate, a mais recente.");
+  assert.deepEqual(propor([lida("Começo", "2019-01-01", { inicio: "2018-01-01" }), lida("Fim", "2020-01-01", { inicio: "2010-01-01" })]), ["Fim", "Começo"], "Vale a data mais nova da obra.");
+  const colecao = Array.from({ length: 8 }, (_, i) => salva(`Nota ${i}`, { nota: 8 }));
+  const antes = JSON.stringify(colecao);
+  assert.equal(propor(colecao).length, 5);
+  assert.equal(JSON.stringify(colecao), antes);
+});
+
+test("CA-50: a pessoa troca as obras, e a escolha dela vale até a página fechar", async () => {
+  const colecao = [...["A1", "A2", "A3", "A4", "A5"].map((titulo) => salva(titulo, { nota: 9 })), salva("Zebra"), salva("Água")];
+  const janela = await abrirSugestoes(colecao);
+  const campo = janela.naPagina("#campo-acrescentar");
+  assert.deepEqual([janela.bases(), campo.hidden], [["A1", "A2", "A3", "A4", "A5"], true], "Com cinco, só dá para tirar.");
+  janela.tirar("A2");
+  assert.deepEqual([janela.bases(), campo.hidden, Elemento.emFoco], [["A1", "A3", "A4", "A5"], false, janela.naPagina("#acrescentar-obra")]);
+  assert.deepEqual(janela.naPagina("#acrescentar-obra").children.map((/** @type {any} */ { textContent }) => textContent), ["A2", "Água", "Zebra"]);
+  janela.acrescentar("Água");
+  assert.deepEqual([janela.bases(), campo.hidden, Elemento.emFoco], [["A1", "A3", "A4", "A5", "Água"], true, janela.naPagina("#buscar-sugestoes")]);
+  assert.equal(janela.naPagina("#obras-escolhidas").children[4].lastElementChild.ariaLabel, "Tirar Água da escolha");
+  assert.deepEqual(janela.enviados, []);
+  janela.fechar();
+  await janela.abrir();
+  assert.deepEqual(janela.bases(), ["A1", "A3", "A4", "A5", "Água"]);
+  janela.fechar();
+  janela.app.colecaoSalva = { mangas: janela.app.colecaoSalva.mangas.filter((/** @type {Dados} */ { titulo }) => titulo !== "A3").map((/** @type {Dados} */ obra) => (obra.titulo === "A4" ? { ...obra, titulo: "A4 novo" } : obra)) };
+  await janela.abrir();
+  assert.deepEqual(janela.bases(), ["A1", "A4 novo", "A5", "Água"], "A removida sai, e o título corrigido é o que vale.");
+  for (const titulo of janela.bases()) janela.tirar(titulo);
+  assert.equal(janela.naPagina("#buscar-sugestoes").disabled, true);
+  await janela.buscar();
+  assert.deepEqual(janela.enviados, [], "Sem nenhuma obra, nada é enviado.");
+});
+
+test("CA-50: coleção vazia, sem candidatas ou menor que cinco", async () => {
+  const vazia = await abrirSugestoes([]);
+  assert.deepEqual([vazia.formulario.hidden, vazia.explicacao()], [true, "As sugestões partem das obras da sua coleção, que ainda está vazia."]);
+  const semCandidatas = await abrirSugestoes([salva("Só esta")]);
+  assert.deepEqual([semCandidatas.bases(), semCandidatas.naPagina("#buscar-sugestoes").disabled], [[], true]);
+  semCandidatas.acrescentar("Só esta");
+  assert.deepEqual([semCandidatas.bases(), semCandidatas.naPagina("#campo-acrescentar").hidden, semCandidatas.naPagina("#buscar-sugestoes").disabled], [["Só esta"], true, false], "Sem outra obra para acrescentar, o campo some.");
+});
+
+test("CA-51: o que já está na coleção fica de fora, e a página seguinte completa a lista", async () => {
+  const daColecao = [salva("Base", { nota: 9 }), salva("Tenho em inglês")];
+  const janela = await abrirSugestoes(daColecao, (numero) => ({
+    obras: numero < 3 ? [...sugeridas("Tenho"), ...sugeridas(...Array.from({ length: 4 }, (_, i) => `P${numero}-${i}`))] : sugeridas("Última", "P1-0"),
+    temMais: numero < 3,
+  }));
+  await janela.buscar();
+  assert.deepEqual(janela.enviados, ["Base", [[4], 1], [[4], 2], [[4], 3]], "Continua até ter obras novas para mostrar ou acabar.");
+  assert.equal(janela.titulos().includes("Tenho"), false);
+  assert.deepEqual([janela.titulos().at(-1), janela.mais.hidden], ["P1-0", true]);
+});
+
+test("CA-51: Ver mais segue da página certa, sem perguntar os códigos de novo", async () => {
+  const janela = await abrirSugestoes([salva("Base", { nota: 9 })], (numero) => ({ obras: sugeridas(...Array.from({ length: 6 }, (_, i) => `P${numero}-${i}`)), temMais: true }));
+  await janela.buscar();
+  assert.deepEqual([janela.enviados.splice(0), janela.titulos().length, janela.mais.hidden], [["Base", [[4], 1], [[4], 2]], 12, false]);
+  await janela.pedirMais();
+  assert.deepEqual([janela.enviados.splice(0), janela.titulos().length], [[[[4], 3], [[4], 4]], 24]);
+  janela.fechar();
+  await janela.abrir();
+  assert.deepEqual([janela.enviados, janela.titulos().length], [[], 24], "Reabrir mostra o que já veio, sem enviar.");
+  await janela.buscar();
+  assert.deepEqual([janela.enviados, janela.titulos().length], [[[[4], 1], [[4], 2]], 12], "Buscar de novo recomeça a lista.");
+});
+
+test("CA-51: Quero ler funciona como nas outras listas", async () => {
+  const janela = await abrirSugestoes([salva("Base", { nota: 9 })], () => ({ obras: sugeridas("Nova", "Outra"), temMais: false }));
+  await janela.buscar();
+  assert.deepEqual(janela.acoes(), ["Quero ler", "Quero ler"]);
+  janela.cartoes()[1].lastElementChild.acionar("click");
+  assert.deepEqual(janela.escolhidas.map(({ title }) => title), ["Outra"]);
+  janela.salvar("Outra");
+  assert.deepEqual([janela.acoes(), janela.estado(), Elemento.emFoco], [["Quero ler", "Na sua coleção"], "Outra foi adicionado à coleção.", janela.cartoes()[1].lastElementChild]);
+});
+
+test("CA-52: obra que a MangaBaka não conhece é dita na tela, e as outras seguem", async () => {
+  const colecao = ["Conhecida", "Rara", "Outra"].map((titulo) => salva(titulo, { nota: 9 }));
+  const janela = await abrirSugestoes(colecao, undefined, (titulo) => (titulo === "Rara" ? null : 7));
+  await janela.buscar();
+  assert.deepEqual(janela.enviados, ["Conhecida", "Rara", "Outra", [[7], 1]], "Dois títulos da mesma obra contam uma vez.");
+  assert.equal(janela.resultado(), "Parecidos com Conhecida e Outra. A MangaBaka não reconheceu Rara.");
+  janela.tirar("Conhecida");
+  janela.tirar("Outra");
+  await janela.buscar();
+  assert.equal(janela.enviados.length, 4, "Já se sabe que ela não conhece a obra.");
+  assert.deepEqual([janela.titulos(), janela.resultado(), janela.mais.hidden], [[], "A MangaBaka não reconheceu Rara.", true]);
+  assert.match(janela.estado(), /^Sem uma obra reconhecida, não há sugestões\./);
+  const repetida = await abrirSugestoes([salva("Base", { nota: 9 }), salva("Nova")]);
+  await repetida.buscar();
+  assert.match(repetida.estado(), /^Tudo o que veio já está na sua coleção\./);
+});
+
+test("CA-52: se as sugestões falham, a aba avisa e dá para tentar de novo, sem mexer nas outras", async (t) => {
+  await t.test("falha das sugestões", async () => {
+    let cair = true;
+    const janela = await abrirSugestoes([salva("Base", { nota: 9 })], () => { if (cair) throw new Error("mudou"); return { obras: sugeridas("Nova"), temMais: false }; });
+    await janela.buscar();
+    assert.match(janela.estado(), /^Não foi possível buscar as sugestões\. Confira a internet.*está em teste\.$/);
+    assert.deepEqual([janela.titulos(), janela.resultado(), janela.mais.textContent, janela.mais.hidden], [[], "", "Tentar de novo", false]);
+    await janela.trocar("populares");
+    assert.deepEqual([janela.titulos().length, janela.estado()], [2, "2 obras"]);
+    await janela.trocar("sugestoes");
+    cair = false;
+    await janela.pedirMais();
+    assert.deepEqual([janela.enviados, janela.titulos()], [["Base", [[4], 1], [[4], 1]], ["Nova"]]);
+  });
+  await t.test("falha ao procurar um título: os que já vieram não são pedidos de novo", async () => {
+    let cair = true;
+    const janela = await abrirSugestoes([salva("Uma", { nota: 9 }), salva("Duas", { nota: 8 })], undefined, () => { if (cair && janela.enviados.length === 2) throw new Error("limite"); return janela.enviados.length; });
+    await janela.buscar();
+    assert.match(janela.estado(), /^Não foi possível buscar as sugestões/);
+    cair = false;
+    await janela.pedirMais();
+    assert.deepEqual(janela.enviados, ["Uma", "Duas", "Duas", [[1, 3], 1]]);
+  });
+  await t.test("falha e reabertura: volta à escolha, sem enviar nada", async () => {
+    const janela = await abrirSugestoes([salva("Base", { nota: 9 })], () => { throw new Error("fora do ar"); });
+    await janela.buscar();
+    janela.fechar();
+    janela.enviados.length = 0;
+    await janela.abrir();
+    assert.deepEqual([janela.enviados, janela.estado(), janela.mais.hidden, janela.formulario.hidden], [[], "", true, false]);
+  });
+  await t.test("resposta em outro formato é falha, e não uma lista vazia", async () => {
+    for (const dados of [{ data: null }, [{ obra: naMangaBaka(1) }], [naMangaBaka(1)]]) {
+      const { app, sinal } = carregarApp({ mangaBaka: () => dados, codigos: porCodigo([naKitsu(1, "Um")]) });
+      await assert.rejects(app.listarSugestoes([1], 1, sinal), /Resposta inválida/);
+    }
+    const { app, sinal } = carregarApp({ mangaBaka: () => [] });
+    igual(await app.listarSugestoes([1], 1, sinal), { obras: [], temMais: false });
+  });
+});
+
+test("CA-52: um segundo toque durante a busca não envia de novo, e fechar interrompe", async () => {
+  /** @type {Function[]} */
+  const respostas = [];
+  const janela = await abrirSugestoes([salva("Base", { nota: 9 })], () => new Promise((resolver) => { respostas.push(resolver); }));
+  await janela.buscar();
+  await janela.buscar();
+  assert.deepEqual([janela.enviados.length, janela.estado()], [2, "Buscando obras…"]);
+  janela.fechar();
+  assert.equal(janela.sinais.at(-1)?.aborted, true);
+  await janela.abrir();
+  respostas[0]({ obras: sugeridas("Atrasada"), temMais: false });
+  await respirar();
+  assert.deepEqual([janela.titulos(), janela.estado()], [[], ""], "A resposta atrasada não aparece.");
+  await janela.buscar();
+  assert.equal(respostas.length, 2, "Dá para buscar de novo.");
 });
 
 // ---------- Cadastro a partir da janela
@@ -719,7 +1000,16 @@ test("CA-46: os links de lançamentos e os créditos estão na página e abrem e
 
 test("o cadastro diz para onde o título vai", () => {
   assert.match(pagina, /só o título é consultado: na MangaBaka e no Kitsu, para achar a obra, e no Open Library/);
-  assert.match(pagina, /Nada da sua coleção é enviado\./);
+  assert.match(pagina, /Da sua coleção, só saem os títulos e os códigos das obras escolhidas em “Para você”, quando você busca sugestões\./);
+});
+
+test("CA-49: a escolha das obras vem antes do botão que envia, e o botão é o do formulário", () => {
+  const formulario = /<form id="form-sugestoes"[^>]* hidden>[\s\S]*?<\/form>/.exec(pagina)?.[0] ?? "";
+  const ordem = ["obras-escolhidas", "acrescentar-obra", "confirmar-acrescentar", "buscar-sugestoes", "resultado-sugestoes"].map((id) => formulario.indexOf(`id="${id}"`));
+  assert.ok(ordem.every((lugar, i) => lugar > 0 && (!i || lugar > ordem[i - 1])), String(ordem));
+  assert.match(formulario, /<button id="confirmar-acrescentar" type="button">/);
+  assert.match(formulario, /<button id="buscar-sugestoes" type="submit">Buscar sugestões<\/button>/);
+  assert.match(formulario, /<label for="acrescentar-obra">/);
 });
 
 test("a janela Descobrir ocupa a tela toda no celular, com Fechar sempre à vista", () => {

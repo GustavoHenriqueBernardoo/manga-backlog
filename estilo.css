@@ -37,14 +37,14 @@ summary { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--papel); outline-offset: 3px; }
 a { color: var(--papel); text-underline-offset: 0.2em; }
 
-#adicionar-manga, #salvar-colecao, .botao-arquivo, .passo-principal, #confirmar-capa:not(:disabled),
+#adicionar-manga, #salvar-colecao, .botao-arquivo, .passo-principal, #confirmar-capa:not(:disabled), #buscar-sugestoes:not(:disabled),
 .form-colecao:not(#form-remover) .acoes-dialogo > button[type="submit"]:not(:disabled) {
   border-color: transparent;
   background: var(--lapis);
   color: var(--lapis-tinta);
   font-weight: 650;
 }
-:is(#adicionar-manga, #salvar-colecao, .botao-arquivo, .passo-principal, #confirmar-capa, .form-colecao:not(#form-remover) .acoes-dialogo > button[type="submit"]):not(:disabled):hover {
+:is(#adicionar-manga, #salvar-colecao, .botao-arquivo, .passo-principal, #confirmar-capa, #buscar-sugestoes, .form-colecao:not(#form-remover) .acoes-dialogo > button[type="submit"]):not(:disabled):hover {
   border-color: transparent;
   background: var(--lapis-claro);
 }
@@ -295,6 +295,14 @@ dialog::backdrop { background: #000000b3; }
 .obras-descobrir .titulo-entrada { margin: 0.65rem 0 0.2rem; font-stretch: 87.5%; }
 .obras-descobrir .generos { line-height: 1.4; overflow-wrap: anywhere; }
 .obras-descobrir button { margin-top: 0.6rem; }
+.form-sugestoes { display: grid; justify-items: start; gap: 0.9rem; margin-top: 0.9rem; }
+.obras-escolhidas { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
+.obras-escolhidas button { text-align: left; overflow-wrap: anywhere; }
+.obras-escolhidas button::after { content: "×"; margin-left: 0.5rem; color: var(--grafite); }
+:is(.obras-escolhidas, #resultado-sugestoes):empty { display: none; }
+.campo-acrescentar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; max-width: 100%; }
+.campo-acrescentar label { flex: 1 0 100%; }
+.campo-acrescentar select { flex: 1 1 10rem; max-width: 20rem; }
 .na-colecao { display: grid; place-content: center; min-height: var(--alvo); margin-top: 0.6rem; font-size: 0.875rem; }
 .lancamentos { display: grid; gap: 0.6rem; max-width: 46rem; margin: 1rem 0 0; padding: 0; list-style: none; }
 .lancamentos a { display: block; padding: 0.7rem 1rem; border: 1px solid var(--traco-leve); border-radius: 0.4rem; background: var(--folha-alta); text-decoration: none; }
