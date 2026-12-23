@@ -2109,20 +2109,20 @@ function capitulosDaColecao(manga) {
 /**
  * Parte da obra que os volumes em uso trazem. A edição americana pode estar atrás da japonesa, mas os capítulos e o
  * tempo são da obra inteira; sem este desconto, cada volume americano levaria também os que ainda não saíram nos EUA.
- * @param {Record<string, any>} manga @param {number | null} capitulos total em uso; nulo sem total exato
+ * @param {Record<string, any>} manga @param {number | null} capitulos total em uso; nulo sem nenhum número
  * @returns {number} entre 0 e 1; é 1 quando os volumes trazem a obra inteira ou são de uma divisão desconhecida
  */
 function parteDaObra(manga, capitulos) {
   const { completa, japoneses, americanos, livros, ultimoCapitulo, kitsuCapitulos } = manga.conferencia?.contagens ?? {};
   const total = totalParaCalculo(manga, "volume");
-  const manual = !!manga.totaisParaCalculo?.volume;
-  const edicao = manual ? undefined : contagemEmVigor(manga, "volume")?.edicao;
-  const reunida = edicao ? edicao === "reunida" : total === livros;
-  const daObra = reunida ? japoneses * livros / americanos : japoneses;
-  // Um total que nenhuma fonte informa pode ser de livros maiores, que já trazem a obra inteira.
-  const divisaoConhecida = edicao || reunida || total === americanos || (!manual && completa === false);
-  const parte = (total ?? 0) / daObra;
-  if (!divisaoConhecida || !(parte > 0 && parte < 1)) return 1;
+  if (!total) return 1;
+  const edicao = manga.totaisParaCalculo?.volume ? undefined : contagemEmVigor(manga, "volume")?.edicao;
+  // Sem edição registrada, um total até o número de livros conta livros. Ele pode ser antigo: a edição segue saindo.
+  const reunida = edicao ? edicao === "reunida" : total <= livros;
+  const parte = total / (reunida ? japoneses * livros / americanos : japoneses);
+  // Obra completa: com a americana também completa, um total menor costuma ser de livros maiores, com a obra inteira.
+  const incompleta = edicao || completa === false || (americanos < japoneses && total <= americanos);
+  if (!incompleta || !(parte > 0 && parte < 1)) return 1;
   // Mais perto do fim da edição que do último capítulo conhecido, o número já é só desses volumes.
   const ultimo = ultimoCapitulo ?? kitsuCapitulos;
   return capitulos && ultimo && capitulos * 2 <= ultimo * (1 + parte) ? 1 : parte;
@@ -2142,7 +2142,7 @@ function tempoAteOTotal(manga, unidade) {
   if (totais?.[unidade]?.tempoMesmoEscopo) return faixa;
   const naColecao = capitulosDaColecao(manga);
   const emUso = totalParaCalculo(manga, "capitulo");
-  const parte = unidade === "volume" ? parteDaObra(manga, emUso) : 1;
+  const parte = unidade === "volume" ? parteDaObra(manga, emUso ?? naColecao) : 1;
   const [vezes, sobre] = naColecao && emUso && !totais?.capitulo?.tempoMesmoEscopo ? [emUso, naColecao] : [1, 1];
   return { minimo: faixa.minimo * vezes / sobre * parte, maximo: faixa.maximo * vezes / sobre * parte };
 }

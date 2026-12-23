@@ -505,6 +505,16 @@ test("capítulos e tempo da obra inteira não são divididos só pelos volumes a
     return escolhida;
   };
   const kingdomInteira = ["Faltam 9 volumes publicados", "≈ 100 capítulos", "16 h 40 para ficar em dia (estimativa)", "1 h 51 por volume"];
+  const kingdomAte10 = ["Faltam 5 volumes publicados", "≈ 55 capítulos", "9 h 16 para ficar em dia (estimativa)", "1 h 51 por volume"];
+  const quatorze = fatos({ japoneses: 16, americanos: 14, ultimoCapitulo: 166, kitsuVolumes: 16, kitsuCapitulos: 166 });
+  const quinzeDeDezesseis = conferir(conferir(completa("14", { capitulos: "166", tempo: "16 h" }), quatorze), { ...quatorze, americanos: 15 });
+  const oshiNoKo = ["Faltam 9 volumes", "≈ 93 capítulos", "9 h restantes (estimativa)", "1 h por volume"];
+  const obraInteira = ["Faltam 7 volumes", "≈ 140 capítulos", "14 h restantes (estimativa)", "2 h por volume"];
+  /** @param {string} volumes @param {number | null} americanos @param {Dados} [campos] @returns {Dados} obra completa, de 24 volumes no Japão */
+  const outraDivisao = (volumes, americanos, campos) => conferir(completa(volumes, { capitulos: "240", tempo: "24 h", ...campos }),
+    fatos({ japoneses: 24, americanos, ultimoCapitulo: 240, kitsuVolumes: 24 }));
+  /** @param {string} capitulos @returns {Dados} só a Kitsu informa o último capítulo */
+  const soNaKitsu = (capitulos) => conferir(noQuinto("14", { capitulos, tempo: "25 h" }), { ...kingdom, ultimoCapitulo: null, kitsuCapitulos: 897 });
   /** @type {[string, Dados, string[]][]} nome, obra conferida e linhas do cartão */
   const casos = [
     ["14 volumes americanos de 81", conferir(noQuinto("14"), kingdom), kingdomInteira],
@@ -528,6 +538,7 @@ test("capítulos e tempo da obra inteira não são divididos só pelos volumes a
       ["Faltam 10 volumes", "≈ 147 capítulos", "20 h restantes (estimativa)", "2 h por volume"]],
     ["edição americana mantida depois do fim da obra", conferir(conferir(noQuinto("14"), kingdom), { ...kingdom, completa: true, kitsuVolumes: 81 }), kingdomInteira],
     ["o mesmo, com mais um volume lançado nos EUA", conferir(conferir(noQuinto("14"), kingdom), { ...kingdom, completa: true, americanos: 15, kitsuVolumes: 81 }), kingdomInteira],
+    ["o mesmo, quando a americana alcança a japonesa", conferir(conferir(noQuinto("14"), kingdom), { ...kingdom, completa: true, americanos: 81, kitsuVolumes: 81 }), kingdomInteira],
     ["obra completa contada pelo número da americana", conferir(completa("10", { capitulos: "200", tempo: "20 h" }), fatos({ japoneses: 20, americanos: 10, ultimoCapitulo: 200, kitsuVolumes: 20 })),
       ["Faltam 5 volumes", "≈ 50 capítulos", "5 h restantes (estimativa)", "1 h por volume"]],
     ["total manual igual ao da americana", conferir(noQuinto("81", { totaisParaCalculo: manual("volume", 14) }), kingdom), kingdomInteira],
@@ -537,14 +548,31 @@ test("capítulos e tempo da obra inteira não são divididos só pelos volumes a
       ["Faltam 9 volumes publicados", "≈ 100 capítulos", "16 h 04 para ficar em dia (estimativa)", "1 h 47 por volume"]],
     ["o tempo já confirmado para todos os capítulos é o da obra inteira", conferir(noQuinto("14", { totaisParaCalculo: manual("capitulo", 890, true) }), kingdom),
       ["Faltam 9 volumes publicados", "≈ 99 capítulos", "16 h 40 para ficar em dia (estimativa)", "1 h 51 por volume"]],
-    ["outro total manual pode ser de uma edição com outra divisão", conferir(noQuinto("14", { totaisParaCalculo: manual("volume", 20) }), kingdom),
-      ["Faltam 15 volumes publicados", "≈ 673 capítulos", "112 h 30 para ficar em dia (estimativa)", "7 h 30 por volume"]],
+    ["DEF-06: total manual, com mais um volume lançado nos EUA", conferir(conferir(noQuinto("81", { totaisParaCalculo: manual("volume", 14) }), kingdom), { ...kingdom, americanos: 15 }), kingdomInteira],
+    ["DEF-06: total manual, com mais um livro lançado nos EUA", conferir(conferir(completa("17", { totaisParaCalculo: manual("volume", 7) }), climber), { ...climber, americanos: 16, livros: 8 }),
+      ["Faltam 2 volumes", "≈ 40 capítulos", "3 h 32 restantes (estimativa)", "1 h 46 por volume"]],
+    ["DEF-06: obra completa, com mais um volume lançado nos EUA", quinzeDeDezesseis, oshiNoKo],
+    ["DEF-06: o mesmo, depois de manter o número da coleção", escolher(quinzeDeDezesseis, null), oshiNoKo],
+    ["contagem antiga, depois que a obra termina no Japão", conferir(conferir(noQuinto("10"), kingdom), { ...kingdom, completa: true, kitsuVolumes: 81 }), kingdomAte10],
+    ["manter 10, o número da coleção", escolher(conferir(noQuinto("10"), kingdom), null), kingdomAte10],
+    ["informar 10 à mão dá o mesmo", conferir(noQuinto("81", { totaisParaCalculo: manual("volume", 10) }), kingdom), kingdomAte10],
+    ["total manual entre o da americana e o da japonesa", conferir(noQuinto("14", { totaisParaCalculo: manual("volume", 20) }), kingdom),
+      ["Faltam 15 volumes publicados", "≈ 166 capítulos", "27 h 47 para ficar em dia (estimativa)", "1 h 51 por volume"]],
+    ["DEF-07: 150+ capítulos são só os da edição americana", soNaKitsu("150+"),
+      ["Faltam 9 volumes publicados", "16 h 04 para ficar em dia (estimativa)", "1 h 47 por volume"]],
+    ["DEF-07: 850+ capítulos são os da obra inteira", soNaKitsu("850+"),
+      ["Faltam 9 volumes publicados", "2 h 47 para ficar em dia (estimativa)", "19 min por volume"]],
     ["total manual só dos capítulos que saíram nos EUA", conferir(noQuinto("14", { totaisParaCalculo: manual("capitulo", 150) }), kingdom),
       ["Faltam 9 volumes publicados", "≈ 96 capítulos", "16 h 08 para ficar em dia (estimativa)", "1 h 48 por volume"]],
     ["o mesmo, sem os capítulos na coleção", conferir(noQuinto("14", { capitulos: "", tempo: "25 h", totaisParaCalculo: manual("capitulo", 150) }), kingdom),
       ["Faltam 9 volumes publicados", "≈ 96 capítulos", "16 h 04 para ficar em dia (estimativa)", "1 h 47 por volume"]],
-    ["obra completa com outra divisão continua como estava", conferir(completa("12", { capitulos: "240", tempo: "24 h" }), fatos({ japoneses: 24, americanos: 20, ultimoCapitulo: 240, kitsuVolumes: 24 })),
-      ["Faltam 7 volumes", "≈ 140 capítulos", "14 h restantes (estimativa)", "2 h por volume"]],
+    ["obra completa, com menos volumes que a americana atrasada", outraDivisao("12", 20),
+      ["Faltam 7 volumes", "≈ 70 capítulos", "7 h restantes (estimativa)", "1 h por volume"]],
+    ["obra completa, com mais volumes que a americana atrasada", outraDivisao("22", 20),
+      ["Faltam 17 volumes", "≈ 185 capítulos", "18 h 33 restantes (estimativa)", "1 h 05 por volume"]],
+    ["livros maiores com a obra inteira, e a americana completa", outraDivisao("12", 24), obraInteira],
+    ["o mesmo, com o total informado à mão", outraDivisao("24", 24, { totaisParaCalculo: manual("volume", 12) }), obraInteira],
+    ["livros maiores com a obra inteira, sem edição americana", outraDivisao("12", null), obraInteira],
     ["quem lê a edição japonesa", conferir(noQuinto("81"), kingdom),
       ["Faltam 76 volumes publicados", "≈ 842 capítulos", "140 h 44 para ficar em dia (estimativa)", "1 h 51 por volume"]],
     ["livros sem os volumes que reúnem, num backup editado", conferir(completa("7"), { ...climber, americanos: null }),
