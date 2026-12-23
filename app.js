@@ -95,6 +95,9 @@ const rotulosDaEdicao = {
 };
 const unidadesProgresso = ["capitulo", "volume"];
 const sugestoesPorVez = 4;
+/** Um resumo maior que isto aparece encurtado, com "Ler mais". */
+const resumoLongo = 320;
+const idiomasDaTraducao = { sourceLanguage: "en", targetLanguage: "pt" };
 const ordemAlfabetica = new Intl.Collator("pt-BR", { numeric: true, ignorePunctuation: true });
 const enderecoLocal = "http://127.0.0.1:43295";
 const pastaPublicada = "/manga-backlog/";
@@ -124,6 +127,12 @@ let ultimoToque = 0;
 let cadastroAbertoEm = 0;
 /** Posição, em filaDeLeitura, da primeira obra à vista em "O que ler agora". */
 let primeiraSugestao = 0;
+/** Obra com o resumo aberto por inteiro; ele continua assim quando os detalhes são refeitos, como depois de um "+1". */
+let resumoAberto = null;
+/** Se este navegador traduz sozinho do inglês para o português, sem enviar o texto a um serviço. */
+let tradutorDisponivel = false;
+/** Andamento ou falha da tradução do resumo, por obra. @type {Map<string, {texto: string, ocupado: boolean}>} */
+const traducoes = new Map();
 const capasIndisponiveis = new Map();
 const cadastroAssistido = configurarCadastroAssistido();
 configurarBackup();
@@ -131,6 +140,7 @@ const seletorDeCapa = configurarSeletorDeCapa();
 const conferidor = configurarConferencia();
 const janelaEditar = configurarEdicao();
 configurarDescobrir();
+consultarTradutor().then((disponivel) => { tradutorDisponivel = disponivel; });
 
 modoLista.addEventListener("click", () => alterarVisualizacao(false));
 modoCapas.addEventListener("click", () => alterarVisualizacao(true));
@@ -309,6 +319,7 @@ function validarColecao(colecao) {
     if (Object.hasOwn(manga, "conferencia") && !conferenciaValida(manga.conferencia)) {
       throw falha("conferência de volumes e capítulos inválida.");
     }
+    if (Object.hasOwn(manga, "ficha") && !fichaValida(manga.ficha)) throw falha("autor, revista ou resumo inválidos.");
     if (Object.hasOwn(manga, "numerosDigitados") && !(Array.isArray(manga.numerosDigitados)
       && manga.numerosDigitados.every((unidade) => unidadesProgresso.includes(unidade)))) {
       throw falha("números digitados inválidos.");
@@ -1765,8 +1776,23 @@ function gravarConferencias(consultadas, contagens, consultadaEm) {
 }
 
 /**
- * Conferência de volumes e capítulos: autorização, fila de consultas e diálogo. Nenhum título sai do app antes da
- * autorização, que fica guardada fora da coleção e do backup.
+ * Grava as fichas de um lote. Relê a coleção, que pode ter mudado durante a consulta, e só altera `ficha`.
+ * @param {Map<string, Record<string, any>>} fichas pelo identificador da obra @param {string} consultadaEm
+ * @returns {Record<string, any>[]} obras gravadas; ficam de fora as removidas e as que passaram a outra página nesse meio-tempo
+ */
+function gravarFichas(fichas, consultadaEm) {
+  const colecao = lerColecaoSalva();
+  if (colecao?.versao !== 2) return [];
+  const obras = colecao.mangas.filter((manga) => precisaDeFicha(manga) && fichas.get(manga.id)?.pagina === manga.conferencia.contagens.pagina);
+  if (!obras.length) return [];
+  for (const obra of obras) obra.ficha = { consultadaEm, ...fichas.get(obra.id) };
+  colecaoSalva = gravarColecao(colecao);
+  return obras;
+}
+
+/**
+ * Conferência de volumes e capítulos: autorização, fila de consultas e diálogo. Depois dos números, busca também a ficha das
+ * obras. Nenhum título sai do app antes da autorização, que fica guardada fora da coleção e do backup.
  */
 function configurarConferencia() {
   const abrir = document.querySelector("#conferir-contagens");
@@ -1784,6 +1810,7 @@ function configurarConferencia() {
   const fechar = document.querySelector("#fechar-contagens");
   const minuto = 60 * 1000;
   const obrasPorLote = 25;
+  const fichasPorLote = 20;
   /** Obras que uma fonte recusou; só voltam à fila com um clique ou ao reabrir o app. */
   const recusadas = new Set();
   let lote = null;
@@ -1815,6 +1842,12 @@ function configurarConferencia() {
     if (colecao?.versao !== 2) return [];
     const obras = colecao.mangas.filter((manga) => !recusadas.has(manga.id) && precisaConferir(manga, Date.now()));
     return [...obras.filter((manga) => !manga.conferencia), ...obras.filter((manga) => manga.conferencia)];
+  }
+
+  /** @returns {Record<string, any>[]} obras conferidas na coleção salva que ainda esperam autor, revista e resumo */
+  function semFicha() {
+    const colecao = lerColecaoSalva();
+    return colecao?.versao === 2 ? colecao.mangas.filter(precisaDeFicha) : [];
   }
 
   /** @returns {string} quantidade de obras por marca, em volumes e em capítulos */
@@ -1854,14 +1887,20 @@ function configurarConferencia() {
   /** @param {AbortSignal} sinal */
   async function conferirLotes(sinal) {
     // Outra aba pode ter conferido a coleção enquanto esta aguardava a vez.
-    const consultaVisivel = new Map(catalogo.map((manga) => [manga.id, manga.conferencia?.consultadaEm]));
-    atualizarContagensVisiveis((lerColecaoSalva()?.mangas ?? [])
-      .filter((manga) => manga.conferencia && consultaVisivel.get(manga.id) !== manga.conferencia.consultadaEm));
+    const visiveis = new Map(catalogo.map((manga) => [manga.id, manga]));
+    const salvas = lerColecaoSalva()?.mangas ?? [];
+    atualizarContagensVisiveis(salvas.filter((manga) => manga.conferencia
+      && visiveis.get(manga.id)?.conferencia?.consultadaEm !== manga.conferencia.consultadaEm));
+    atualizarFichasVisiveis(salvas.filter((manga) => manga.ficha && visiveis.get(manga.id)?.ficha?.consultadaEm !== manga.ficha.consultadaEm));
     let feitas = 0;
-    for (let obras = pendentes(); obras.length; obras = pendentes()) {
+    for (let obras = pendentes(); obras.length || semFicha().length; obras = pendentes()) {
       if (!lerAutorizacao()) {
         informar("Conferência automática desligada em outra aba.");
         return;
+      }
+      if (!obras.length) {
+        if (!await buscarFichas(sinal)) return;
+        continue;
       }
       const parte = obras.slice(0, obrasPorLote);
       const total = feitas + obras.length;
@@ -1895,6 +1934,25 @@ function configurarConferencia() {
     comResumo = true;
   }
 
+  /** Busca um lote de fichas, quando não falta conferir nenhum número. @param {AbortSignal} sinal @returns {Promise<boolean>} falso se as fontes não responderam */
+  async function buscarFichas(sinal) {
+    const obras = semFicha();
+    informar(`Buscando autor, revista e resumo: ${obras.length === 1 ? "falta 1 obra" : `faltam ${obras.length} obras`}.`, true);
+    let fichas;
+    try {
+      fichas = await consultarFichas(obras.slice(0, fichasPorLote), sinal);
+    } catch (falha) {
+      sinal.throwIfAborted();
+      adiar(falha);
+      return false;
+    }
+    while (!podeGerenciarColecao() || dialogoBackup.open) await pausar(500, sinal);
+    const gravadas = gravarFichas(fichas, new Date().toISOString());
+    tentativas = 0;
+    atualizarFichasVisiveis(gravadas);
+    return true;
+  }
+
   /** @param {any} falha para e marca a próxima tentativa, sem perder os lotes já gravados */
   function adiar(falha) {
     tentativas += 1;
@@ -1920,7 +1978,7 @@ function configurarConferencia() {
     lote = controle;
     clearTimeout(retomada);
     try {
-      if (!pendentes().length) return;
+      if (!pendentes().length && !semFicha().length) return;
       informar("Conferindo volumes e capítulos…", true);
       // A trava deixa uma aba por vez consultar as fontes; as outras aguardam.
       const conferirUmaVez = () => conferirLotes(controle.signal);
@@ -1978,8 +2036,8 @@ function configurarConferencia() {
   function preencherDialogo() {
     const ligada = !!lerAutorizacao();
     explicacao.textContent = ligada
-      ? "A conferência automática está ligada. O app confere sozinho as obras novas e, a cada 30 dias, as que ainda podem mudar. Só os títulos vão para a Kitsu e a Wikipédia em inglês."
-      : "Os títulos da sua coleção irão para a Kitsu e a Wikipédia em inglês; nada mais é enviado. Depois da primeira vez, o app confere sozinho as obras novas e, a cada 30 dias, as que ainda podem mudar.";
+      ? "A conferência automática está ligada. O app confere sozinho as obras novas e, a cada 30 dias, as que ainda podem mudar, e busca autor, revista e resumo. Só os títulos vão para a Kitsu e a Wikipédia, em inglês e em português."
+      : "Os títulos da sua coleção irão para a Kitsu e a Wikipédia, em inglês e em português; nada mais é enviado. De lá vêm também autor, revista e resumo. Depois da primeira vez, o app confere sozinho as obras novas e, a cada 30 dias, as que ainda podem mudar.";
     const quantidades = catalogo.some((manga) => manga.conferencia) ? descreverMarcas() : "";
     estado.setAttribute("aria-busy", String(!!lote));
     // O que parou ou ficou sem resposta vem antes das quantidades: na página, ficaria atrás da janela.
@@ -1987,7 +2045,7 @@ function configurarConferencia() {
     estado.textContent = lote ? parada : [parada, descreverRecusadas(), quantidades].filter(Boolean).join(" ");
     let faltam = recusadas.size > 0;
     try {
-      faltam ||= pendentes().length > 0;
+      faltam ||= pendentes().length > 0 || semFicha().length > 0;
     } catch {
       faltam = false;
     }
@@ -2613,7 +2671,8 @@ function criarDesfazerEdicao(obra, antes) {
     if (!mudados.every((campo) => igual(atual, depois, campo))) throw new Error("A obra mudou depois desta edição. Nada foi desfeito.");
     // A conferência que chegou depois continua valendo, menos se for do título que está saindo.
     const voltaConferencia = mudados.includes("titulo") || igual(atual, depois, "conferencia");
-    for (const campo of voltaConferencia ? [...mudados, "conferencia", "numerosDigitados"] : mudados) {
+    const campos = [...mudados, ...(voltaConferencia ? ["conferencia", "numerosDigitados"] : []), ...(mudados.includes("titulo") ? ["ficha"] : [])];
+    for (const campo of campos) {
       if (Object.hasOwn(antes, campo)) atual[campo] = antes[campo];
       else delete atual[campo];
     }
@@ -2692,6 +2751,7 @@ function atualizarCapaVisivel(id, edicao) {
 
 function abrirDetalhes(manga, origem) {
   obraAberta = manga;
+  resumoAberto = null;
   origemDetalhes = origem;
   abertosPelaLeitura = !!(origem.closest(".leitura-atual") || origem.closest("#sugestoes"));
   abertosEmJanela = !origem.closest("#titulos");
@@ -2796,9 +2856,10 @@ function renderizarDetalhes() {
 function criarDadosDaObra(manga) {
   const bloco = criarTexto("div", "", "dados-obra");
   if (catalogoEditavel) bloco.append(...contagensARevisar(manga).map((unidade) => criarRevisaoDoTotal(manga, unidade)));
+  if (manga.ficha?.resumo) bloco.append(criarResumoDaObra(manga));
   const publicacao = publicacoes[classificarPublicacao(manga.publicacao)]?.rotulo;
   const metadados = [
-    ["Publicação", publicacao], ...linhasDasContagens(manga),
+    ...linhasDaFicha(manga), ["Publicação", publicacao], ...linhasDasContagens(manga),
     ["Gênero", manga.generos], ["Tempo total estimado", manga.tempo],
     ["Início da leitura", dataInicio(manga) && exibirData(dataInicio(manga))],
     ["Conclusão", dataConclusao(manga) && exibirData(dataConclusao(manga))],
@@ -2815,6 +2876,143 @@ function criarDadosDaObra(manga) {
   }
   if (manga.conferencia) bloco.append(criarFonteDasContagens(manga.conferencia));
   return bloco;
+}
+
+/** @param {Record<string, any>} manga @returns {string[][]} rótulo e valor de quem fez a obra e de onde ela saiu; vazia sem ficha */
+function linhasDaFicha({ ficha }) {
+  if (!ficha) return [];
+  const { autores, arte, revistas } = ficha;
+  return [
+    [autores.length > 1 ? "Autores" : "Autor", autores.join(", ")], ["Arte", arte.join(", ")],
+    [revistas.length > 1 ? "Revistas" : "Revista", revistas.join(", ")],
+  ];
+}
+
+/**
+ * Resumo da obra, encurtado quando é longo, com a origem e, se só houver em inglês, o botão de traduzir.
+ * @param {Record<string, any>} manga com resumo na ficha @returns {HTMLElement}
+ */
+function criarResumoDaObra(manga) {
+  const { texto, idioma, pagina, traduzido } = manga.ficha.resumo;
+  const bloco = criarTexto("section", "", "resumo-obra");
+  const titulo = criarTexto("h3", "Resumo");
+  titulo.tabIndex = -1;
+  const paragrafo = criarTexto("p", texto);
+  paragrafo.lang = idioma === "pt" ? "pt-BR" : "en";
+  bloco.append(titulo, paragrafo);
+  const acoes = criarTexto("div", "", "acoes-resumo");
+  if (texto.length > resumoLongo) {
+    const lerMais = criarBotao("", () => {
+      resumoAberto = resumoAberto === manga.id ? null : manga.id;
+      mostrarTamanho();
+    });
+    const mostrarTamanho = () => {
+      const aberto = resumoAberto === manga.id;
+      paragrafo.className = aberto ? "" : "encurtado";
+      lerMais.textContent = aberto ? "Ler menos" : "Ler mais";
+      lerMais.setAttribute("aria-expanded", String(aberto));
+    };
+    mostrarTamanho();
+    acoes.append(lerMais);
+  }
+  const andamento = [];
+  if (idioma === "en" && tradutorDisponivel && catalogoEditavel) {
+    const traduzir = criarBotao("Traduzir resumo", () => traduzirResumo(manga));
+    traduzir.dataset.traduzir = "";
+    acoes.append(traduzir);
+    andamento.push(criarTexto("p", "", "andamento-traducao"));
+    andamento[0].setAttribute("role", "status");
+  }
+  if (acoes.children.length) bloco.append(acoes);
+  bloco.append(...andamento, criarFonteDoResumo(pagina, idioma === "en" || traduzido ? "en" : "pt", traduzido));
+  mostrarTraducao(manga.id, bloco);
+  return bloco;
+}
+
+/**
+ * Crédito que a licença da Wikipédia pede: a página, a licença e o que foi mudado no texto.
+ * @param {string} pagina @param {"pt" | "en"} idioma da Wikipédia @param {boolean} [traduzido] @returns {HTMLElement}
+ */
+function criarFonteDoResumo(pagina, idioma, traduzido = false) {
+  const linha = criarTexto("p", traduzido ? "Tradução automática do seu navegador, pode ter erros. Trecho em inglês da " : idioma === "en" ? "Só há resumo em inglês. Trecho da " : "Trecho da ", "generos");
+  const enderecos = [
+    [`Wikipédia: ${pagina}`, `https://${idioma}.wikipedia.org/wiki/${encodeURIComponent(pagina.replaceAll(" ", "_"))}`],
+    ["CC BY-SA 4.0", "https://creativecommons.org/licenses/by-sa/4.0/deed.pt-br"],
+  ];
+  const [daPagina, daLicenca] = enderecos.map(([texto, endereco]) => {
+    const link = criarTexto("a", texto);
+    link.href = endereco;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    return link;
+  });
+  linha.append(daPagina, " · ", daLicenca);
+  return linha;
+}
+
+/** Põe na tela o andamento da tradução. @param {string} id da obra @param {HTMLElement | null} [bloco] o do resumo; sem ele, o que está aberto */
+function mostrarTraducao(id, bloco = obraAberta?.id === id ? detalhesObra.querySelector(".resumo-obra") : null) {
+  const { texto = "", ocupado = false } = traducoes.get(id) ?? {};
+  const andamento = bloco?.querySelector(".andamento-traducao");
+  if (!andamento) return;
+  andamento.textContent = texto;
+  // Desativado de verdade, o botão perderia o foco do teclado no meio da tradução.
+  bloco.querySelector("[data-traduzir]")?.setAttribute("aria-disabled", String(ocupado));
+}
+
+/** @returns {Promise<boolean>} se o navegador tem tradutor próprio do inglês para o português; perguntar não baixa nada */
+async function consultarTradutor() {
+  try {
+    return "Translator" in self && await Translator.availability(idiomasDaTraducao) !== "unavailable";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Traduz o resumo no próprio aparelho e grava o resultado na ficha. No primeiro uso, o navegador baixa o pacote do idioma.
+ * @param {Record<string, any>} manga com resumo em inglês
+ */
+async function traduzirResumo({ id, ficha: { resumo: original } }) {
+  if (traducoes.get(id)?.ocupado) return;
+  const informar = (texto, ocupado = true) => {
+    traducoes.set(id, { texto, ocupado });
+    mostrarTraducao(id);
+  };
+  informar("Preparando o tradutor do navegador…");
+  let texto = "";
+  try {
+    // O navegador só baixa o idioma logo depois de um clique; por isso nada é esperado antes daqui.
+    const tradutor = await Translator.create({
+      ...idiomasDaTraducao, signal: AbortSignal.timeout(5 * 60 * 1000),
+      monitor: (aviso) => aviso.addEventListener("downloadprogress", ({ loaded }) => informar(`Baixando o idioma, só na primeira vez: ${Math.round(loaded * 100)}%.`)),
+    });
+    try {
+      informar("Traduzindo…");
+      const partes = [];
+      for (const parte of original.texto.split("\n")) partes.push(await tradutor.translate(parte));
+      texto = partes.join("\n").trim().slice(0, 5000).toWellFormed();
+    } finally {
+      tradutor.destroy();
+    }
+    if (!texto) throw new Error("Tradução vazia.");
+  } catch {
+    informar("Não foi possível traduzir agora. O texto em inglês continua aqui.", false);
+    return;
+  }
+  let obra;
+  try {
+    obra = editarObraSalva(id, (atual) => {
+      if (atual.ficha?.resumo?.texto !== original.texto) throw new Error("O resumo mudou durante a tradução. Nada foi gravado.");
+      atual.ficha.resumo = { texto, idioma: "pt", pagina: original.pagina, traduzido: true };
+    });
+  } catch (falha) {
+    informar(falha.message, false);
+    return;
+  }
+  traducoes.delete(id);
+  atualizarFichasVisiveis([obra]);
+  if (obraAberta?.id === id) detalhesObra.querySelector("[data-estado-detalhes]").textContent = "Resumo traduzido.";
 }
 
 /**
@@ -2940,18 +3138,35 @@ function atualizarContagensVisiveis(obras) {
   mostrarSugestoes();
 }
 
+/** Mostra autor, revista e resumo recém-gravados. @param {Record<string, any>[]} obras já gravadas */
+function atualizarFichasVisiveis(obras) {
+  for (const { id, ficha } of obras) {
+    const manga = catalogo.find((item) => item.id && item.id === id);
+    if (!manga) continue;
+    // Os botões da tela guardam este mesmo objeto; por isso ele é alterado, e não trocado.
+    manga.ficha = ficha;
+    if (obraAberta?.id === id) refazerDadosDaObra(manga);
+  }
+}
+
 /** @param {Record<string, any>} manga a obra aberta nos detalhes */
 function atualizarTotaisNosDetalhes(manga) {
   mostrarRestante(manga);
   if (catalogoEditavel) refazerPassos(detalhesObra.querySelector(".passos-detalhes"), criarPassos(manga, true), detalhesObra.querySelector("h2"));
+  refazerDadosDaObra(manga);
+}
+
+/** Troca só o trecho dos dados, sem perder o foco. @param {Record<string, any>} manga a obra aberta nos detalhes */
+function refazerDadosDaObra(manga) {
   const dados = detalhesObra.querySelector(".dados-obra");
   const emFoco = dados.contains(document.activeElement) ? document.activeElement : null;
   const novos = criarDadosDaObra(manga);
   dados.replaceWith(novos);
   if (!emFoco) return;
-  // Depois de uma escolha, o botão usado não existe mais; o foco segue para a próxima pergunta.
+  // Depois de uma escolha, o botão usado não existe mais; o foco segue para a próxima pergunta. Depois da tradução, vai para o resumo.
   const mesmo = [...novos.querySelectorAll("h3, button, a")].find((item) => item.isEqualNode(emFoco));
-  (mesmo ?? novos.querySelector(".revisao-contagens h3") ?? detalhesObra.querySelector("h2")).focus({ preventScroll: true });
+  const doResumo = emFoco.closest(".resumo-obra") && novos.querySelector(".resumo-obra h3");
+  (mesmo ?? doResumo ?? novos.querySelector(".revisao-contagens h3") ?? detalhesObra.querySelector("h2")).focus({ preventScroll: true });
 }
 
 function dataIso(valor) {
@@ -3126,6 +3341,8 @@ function trocarTitulo(obra, titulo) {
   // da pessoa continua valendo quando o título novo for conferido.
   const daPessoa = numerosDaPessoa(obra);
   delete obra.conferencia;
+  // A ficha veio da página do título antigo e volta com a conferência.
+  delete obra.ficha;
   guardarNumerosDigitados(obra, daPessoa);
 }
 

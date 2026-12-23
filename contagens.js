@@ -2,7 +2,8 @@
 "use strict";
 
 // Conferência de volumes e capítulos: lê a Wikipédia em inglês, compara com a Kitsu e com a coleção e decide
-// o total de cada obra. Este arquivo não acessa a página nem a coleção salva; quem grava é o app.js.
+// o total de cada obra. Da mesma página saem o autor e a revista; o resumo vem da Wikipédia em português, se houver.
+// Este arquivo não acessa a página nem a coleção salva; quem grava é o app.js.
 
 /** @typedef {"volume" | "capitulo"} Unidade */
 /** @typedef {"conferido" | "a revisar" | "não conferido"} Marca */
@@ -32,6 +33,25 @@
 /** @typedef {{consultadaEm: string, contagens: Contagens, volumes: Resultado, capitulos: Resultado}} Conferencia */
 
 /**
+ * Começo de uma página da Wikipédia.
+ * @typedef {object} Resumo
+ * @property {string} texto
+ * @property {"pt" | "en"} idioma do texto
+ * @property {string} pagina de onde ele veio; é da Wikipédia em inglês também quando o texto foi traduzido
+ * @property {true} [traduzido] pelo tradutor do navegador, a pedido da pessoa
+ */
+
+/**
+ * O que a Wikipédia diz da obra além dos números. Listas vazias e resumo nulo quando ela não informa.
+ * @typedef {object} Ficha
+ * @property {string} pagina a da conferência, em inglês; se a conferência passar a outra página, a ficha é buscada de novo
+ * @property {string[]} autores
+ * @property {string[]} arte vazia quando é dos próprios autores
+ * @property {string[]} revistas na ordem em que a obra saiu
+ * @property {Resumo | null} resumo
+ */
+
+/**
  * Campos da obra usados na conferência.
  * @typedef {object} ObraConferida
  * @property {string} id
@@ -43,6 +63,7 @@
  * @property {Record<string, {total: number}>} [totaisParaCalculo]
  * @property {Conferencia} [conferencia]
  * @property {Unidade[]} [numerosDigitados] números que a pessoa escreveu em Editar e que esperam a próxima conferência
+ * @property {Ficha & {consultadaEm: string}} [ficha]
  */
 
 /** @typedef {{titulo: string, texto: string}} PaginaDaWiki */
@@ -175,6 +196,46 @@ function lerFicha(texto, titulos) {
   const comVolumes = fichas.filter(volumesDaFicha);
   return comTitulo.find(Boolean) ?? comVolumes.find((ficha) => !ficha.title)
     ?? (comVolumes.length > 1 ? undefined : comVolumes[0] ?? fichas[0]);
+}
+
+/** @param {string} modelo conteúdo de {{…}}, sem outros modelos dentro @returns {string} o texto que ele mostra; vazio em notas e modelos desconhecidos */
+function abrirModelo(modelo) {
+  const [nome, ...partes] = modelo.split("|");
+  const valores = partes.map((parte) => parte.replace(/^\s*1\s*=/, "")).filter((parte) => !/^\s*[\w -]{1,30}=/.test(parte));
+  const chave = nome.trim().toLowerCase().replaceAll("_", " ");
+  if (/^(?:ubl|ublist|unbulleted list|plain ?list|flat ?list|hlist|ordered list|numbered list)$/.test(chave)) return valores.join("\n");
+  return /^(?:ill|illm|interlanguage link(?: multi)?|nihongo|nowrap|nobr|noitalic|nobold|small|smaller|abbr)$/.test(chave) ? valores[0] ?? "" : "";
+}
+
+/**
+ * Nomes de um campo da ficha, como os autores ou as revistas. Datas, volumes e funções entre parênteses ficam de fora.
+ * @param {string} [valor] em wikitexto, já sem referências @returns {string[]} no máximo 6; um nome que não dá para ler é descartado
+ */
+function lerNomes(valor = "") {
+  let texto = valor.slice(0, 5000).replace(/\[\[(?:[^[\]|]*\|)?([^[\]|]*)\]\]/g, "$1").replace(/'{2,}/g, "").replaceAll("&nbsp;", " ").replaceAll("&amp;", "&");
+  for (let nivel = 0; nivel < 6 && texto.includes("{{"); nivel += 1) texto = texto.replace(/\{\{([^{}]*)\}\}/g, (_, modelo) => abrirModelo(modelo));
+  const nomes = texto.split(/\n|<br\s{0,3}\/?>/i).map((linha) => {
+    let nome = linha.replace(/<[^<>]*>/g, "");
+    for (let nivel = 0; nivel < 3; nivel += 1) nome = nome.replace(/\([^()]*\)/g, " ");
+    return nome.replace(/^[\s*#:;•·–-]+/, "").replace(/\s+/g, " ").replace(/[\s,;:·–-]+$/, "").replaceAll(" ,", ",");
+  });
+  return [...new Set(nomes)].filter((nome) => nome.length <= 80 && /[\p{L}\p{N}]/u.test(nome) && !/[[\]{}|<>=()]/.test(nome)).slice(0, 6);
+}
+
+/**
+ * Prepara o começo de uma página para virar resumo. Saem os parênteses com o nome em japonês e avisos como "[carece de fontes]".
+ * @param {unknown} texto sem marcação, como a Wikipédia o entrega @returns {string} até 1.500 letras, cortado no fim de uma frase; vazio se for curto demais
+ */
+function limparResumo(texto) {
+  if (typeof texto !== "string") return "";
+  const limpo = texto.slice(0, 6000).toWellFormed()
+    .replace(/\((?:[^()]|\([^()]*\))*\)/g, (trecho) => /[\u3040-\u30ff\u3400-\u9fff]/.test(trecho) ? "" : trecho)
+    .replace(/\[[^[\]\n]{1,40}\]\??/g, "").replace(/[^\S\n]+/g, " ").replace(/ ([,.;:\n])/g, "$1").replace(/\n\s*/g, "\n").trim();
+  if (limpo.length < 80) return "";
+  if (limpo.length <= 1500) return limpo;
+  const inicio = limpo.slice(0, 1500);
+  const fimDaFrase = Math.max(inicio.lastIndexOf(". "), inicio.lastIndexOf(".\n")) + 1;
+  return `${(fimDaFrase > 500 ? inicio.slice(0, fimDaFrase) : inicio.slice(0, inicio.lastIndexOf(" "))).toWellFormed()} …`;
 }
 
 /** @param {Record<string, string>} ficha @returns {{lista: string, secao: string}} nome da página da lista; vazio quando é a própria página */
@@ -631,6 +692,24 @@ function conferenciaValida(valor) {
     && resultadoValido(valor.volumes, ["japonesa", "americana", "reunida"]) && resultadoValido(valor.capitulos, []);
 }
 
+/** @param {ObraConferida} obra @returns {boolean} obra com página na Wikipédia, de onde a ficha ainda não veio */
+function precisaDeFicha({ conferencia, ficha }) {
+  const pagina = conferencia?.contagens.pagina;
+  return !!pagina && ficha?.pagina !== pagina;
+}
+
+/** @param {any} valor campo `ficha` lido da coleção ou de um backup @returns {boolean} */
+function fichaValida(valor) {
+  /** @param {unknown} texto @param {number} maximo */
+  const textoCurto = (texto, maximo) => typeof texto === "string" && texto.length > 0 && texto.length <= maximo;
+  const resumo = valor?.resumo;
+  return typeof valor?.consultadaEm === "string" && Number.isFinite(Date.parse(valor.consultadaEm)) && textoCurto(valor.pagina, 255)
+    && ["autores", "arte", "revistas"].every((campo) => Array.isArray(valor[campo]) && valor[campo].length <= 6
+      && valor[campo].every((/** @type {unknown} */ nome) => textoCurto(nome, 80)))
+    && (resumo === null || (textoCurto(resumo?.texto, 5000) && ["pt", "en"].includes(resumo.idioma) && textoCurto(resumo.pagina, 255)
+      && [undefined, true].includes(resumo.traduzido)));
+}
+
 /**
  * Obra da Kitsu com o mesmo título. Romances e histórias curtas de mesmo nome não servem.
  * @param {{title: string, outrosTitulos: string[], type?: string, volumes?: unknown, chapters?: unknown}[]} obras
@@ -670,12 +749,29 @@ async function pausar(ms, sinal) {
 
 let proximaConsultaWiki = 0;
 
+const textoDaPagina = { prop: "revisions", rvprop: "content", rvslots: "main" };
+
 /**
- * Lê páginas da Wikipédia em inglês, até 50 por pedido, um pedido por vez.
+ * Lê páginas da Wikipédia em inglês, um pedido por vez.
  * @param {string[]} titulos @param {AbortSignal} sinal @param {boolean} [soFicha] traz só a introdução, onde fica a ficha
  * @returns {Promise<Map<string, PaginaDaWiki>>} pelo título pedido, já com os redirecionamentos seguidos
  */
 async function consultarWikipedia(titulos, sinal, soFicha = false) {
+  /** @type {Map<string, PaginaDaWiki>} */
+  const encontradas = new Map();
+  for (const [pedido, pagina] of await consultarPaginas("en", titulos, 50, { ...textoDaPagina, ...(soFicha && { rvsection: "0" }) }, sinal)) {
+    const texto = pagina.revisions?.[0]?.slots?.main?.content;
+    if (typeof texto === "string") encontradas.set(pedido, { titulo: pagina.title, texto });
+  }
+  return encontradas;
+}
+
+/**
+ * @param {"en" | "pt"} idioma da Wikipédia @param {string[]} titulos @param {number} porPedido no máximo 50, o limite da Wikipédia
+ * @param {Record<string, string>} parametros o que pedir de cada página @param {AbortSignal} sinal
+ * @returns {Promise<Map<string, any>>} páginas pelo título pedido, já com os redirecionamentos seguidos; `emSecao` diz que um deles leva só a um trecho
+ */
+async function consultarPaginas(idioma, titulos, porPedido, parametros, sinal) {
   /** @type {string[][]} */
   const pedidos = [];
   let tamanho = Infinity;
@@ -683,7 +779,7 @@ async function consultarWikipedia(titulos, sinal, soFicha = false) {
     if (/[[\]{}|<>]/.test(titulo)) continue;
     const ocupa = encodeURIComponent(titulo).length + 3;
     // Títulos em japonês ocupam muito espaço no endereço, que tem limite próprio.
-    if (tamanho + ocupa > 6000 || pedidos[pedidos.length - 1].length === 50) {
+    if (tamanho + ocupa > 6000 || pedidos[pedidos.length - 1].length === porPedido) {
       pedidos.push([]);
       tamanho = 0;
     }
@@ -691,45 +787,45 @@ async function consultarWikipedia(titulos, sinal, soFicha = false) {
     tamanho += ocupa;
   }
 
-  /** @type {Map<string, PaginaDaWiki>} */
+  /** @type {Map<string, any>} */
   const encontradas = new Map();
   for (const pedido of pedidos) {
-    /** @type {Map<string, string>} */
-    const textos = new Map();
-    /** @type {Map<string, string>} */
+    /** @type {Map<string, any>} */
+    const paginas = new Map();
+    /** @type {Map<string, {to: string, tofragment?: string}>} */
     const destinos = new Map();
     /** @type {Record<string, string> | undefined} */
     let continuacao = {};
     for (let parte = 0; continuacao && parte < 20; parte += 1) {
-      const dados = await pedirPaginas(pedido, sinal, soFicha, continuacao);
-      for (const { from, to } of [...(dados.query.normalized ?? []), ...(dados.query.redirects ?? [])]) destinos.set(from, to);
-      for (const { title, revisions } of dados.query.pages ?? []) {
-        const texto = revisions?.[0]?.slots?.main?.content;
-        if (typeof texto === "string") textos.set(title, texto);
-      }
+      const dados = await pedirPaginas(idioma, { ...parametros, titles: pedido.join("|"), ...continuacao }, sinal);
+      for (const destino of [...(dados.query.normalized ?? []), ...(dados.query.redirects ?? [])]) destinos.set(destino.from, destino);
+      // Cada parte da resposta repete a página só com o que faltava.
+      for (const pagina of dados.query.pages ?? []) paginas.set(pagina.title, { ...paginas.get(pagina.title), ...pagina });
       continuacao = dados.continue;
     }
     for (const titulo of pedido) {
       let nome = titulo;
-      for (let salto = 0; salto < 4; salto += 1) nome = destinos.get(nome) ?? nome;
-      const texto = textos.get(nome);
-      if (texto !== undefined) encontradas.set(titulo, { titulo: nome, texto });
+      let emSecao = false;
+      for (let salto = 0; salto < 4 && destinos.has(nome); salto += 1) {
+        const destino = destinos.get(nome);
+        emSecao ||= !!destino?.tofragment;
+        nome = destino?.to ?? nome;
+      }
+      if (paginas.has(nome)) encontradas.set(titulo, { ...paginas.get(nome), emSecao });
     }
   }
   return encontradas;
 }
 
 /**
- * @param {string[]} titulos @param {AbortSignal} sinal @param {boolean} soFicha @param {Record<string, string>} continuacao
+ * @param {"en" | "pt"} idioma @param {Record<string, string>} parametros @param {AbortSignal} sinal
  * @returns {Promise<any>} resposta da API com `query`
  */
-async function pedirPaginas(titulos, sinal, soFicha, continuacao) {
+async function pedirPaginas(idioma, parametros, sinal) {
   await pausar(proximaConsultaWiki - Date.now(), sinal);
-  const url = new URL("https://en.wikipedia.org/w/api.php");
+  const url = new URL(`https://${idioma}.wikipedia.org/w/api.php`);
   url.search = new URLSearchParams({
-    action: "query", format: "json", formatversion: "2", origin: "*", redirects: "1",
-    prop: "revisions", rvprop: "content", rvslots: "main", ...(soFicha && { rvsection: "0" }),
-    titles: titulos.join("|"), ...continuacao,
+    action: "query", format: "json", formatversion: "2", origin: "*", redirects: "1", ...parametros,
   }).toString();
   try {
     const resposta = await fetch(url, {
@@ -816,6 +912,47 @@ async function consultarContagens(obras, sinal, avisar) {
     kitsuConsultada.delete(termo);
   }
   return contagens;
+}
+
+/**
+ * Busca a ficha de obras já conferidas. Os nomes das páginas vão à Wikipédia em inglês e, se houver a mesma página lá, à em português.
+ * @param {ObraConferida[]} obras de precisaDeFicha @param {AbortSignal} sinal
+ * @returns {Promise<Map<string, Ficha>>} pelo identificador; toda obra recebe uma, mesmo vazia, para não ser pedida de novo
+ */
+async function consultarFichas(obras, sinal) {
+  // A Wikipédia entrega até 20 introduções por pedido.
+  const introducao = { exintro: "1", explaintext: "1", exlimit: "20" };
+  const consultas = obras.map(({ id, titulo, conferencia }) => ({ id, titulo, pagina: conferencia?.contagens.pagina ?? "" }));
+  const emIngles = await consultarPaginas("en", consultas.map(({ pagina }) => pagina), 20, {
+    ...textoDaPagina, ...introducao, prop: "revisions|extracts|langlinks", rvsection: "0", lllang: "pt", lllimit: "max",
+  }, sinal);
+  /** @param {string} pagina @returns {string} nome da mesma página em português; vazio se for só uma seção de outra */
+  const nomeEmPortugues = (pagina) => {
+    const nome = emIngles.get(pagina)?.langlinks?.[0]?.title;
+    return typeof nome === "string" && nome.length <= 255 && !nome.includes("#") ? nome : "";
+  };
+  const emPortugues = await consultarPaginas("pt", consultas.flatMap(({ pagina }) => nomeEmPortugues(pagina) || []), 20, {
+    prop: "extracts", ...introducao,
+  }, sinal);
+
+  return new Map(consultas.map(({ id, titulo, pagina }) => {
+    const achada = emIngles.get(pagina);
+    const texto = achada?.revisions?.[0]?.slots?.main?.content;
+    const semParenteses = pagina.replace(/ \([^()]*\)$/, "");
+    const ficha = typeof texto === "string" ? lerFicha(texto, [tituloParaBuscarCapa(titulo), semParenteses]) : undefined;
+    const autores = lerNomes(ficha?.author);
+    const arte = lerNomes(ficha?.illustrator);
+    const traducao = emPortugues.get(nomeEmPortugues(pagina));
+    /** @type {Resumo[]} */
+    const resumos = [
+      { texto: traducao?.emSecao ? "" : limparResumo(traducao?.extract), idioma: "pt", pagina: traducao?.title },
+      { texto: limparResumo(achada?.extract), idioma: "en", pagina: achada?.title },
+    ];
+    return [id, {
+      pagina, autores, arte: arte.every((nome) => autores.includes(nome)) ? [] : arte, revistas: lerNomes(ficha?.magazine),
+      resumo: resumos.find((resumo) => resumo.texto) ?? null,
+    }];
+  }));
 }
 
 /** @param {any} falha @returns {boolean} falha de rede ou limite de uso: a fonte pode responder mais tarde */

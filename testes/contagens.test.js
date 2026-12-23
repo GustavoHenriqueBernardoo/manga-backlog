@@ -1390,6 +1390,6 @@ test("CA-10: a página avisa quais dados saem do app antes da primeira consulta"
   const servidor = readFileSync(join(pasta, "servidor.js"), "utf8");
   assert.match(pagina, /<script src="contagens\.js" defer><\/script>\s*<script src="app\.js" defer>/);
   assert.match(servidor, /"contagens\.js"/);
-  assert.match(codigoApp, /títulos da sua coleção irão para a Kitsu e a Wikipédia em inglês; nada mais é enviado/);
+  assert.match(codigoApp, /títulos da sua coleção irão para a Kitsu e a Wikipédia, em inglês e em português; nada mais é enviado/);
   assert.doesNotMatch(codigoContagens, /anilist|mangaupdates|Api-User-Agent/i);
 });

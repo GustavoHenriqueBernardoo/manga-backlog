@@ -34,6 +34,7 @@ const app = carregarApp();
 /** @template T @param {T} valor @returns {T} cópia como a coleção a guardaria, sem o que não tem valor */
 const gravar = (valor) => JSON.parse(JSON.stringify(valor));
 
+const ficha = { consultadaEm: "2026-12-01T00:00:00.000Z", pagina: "Ensaio", autores: ["Autora"], arte: [], revistas: ["Revista"], resumo: null };
 const semFontes = { pagina: null, completa: null, japoneses: null, americanos: null, livros: null, ultimoCapitulo: null, kitsuVolumes: null, kitsuCapitulos: null };
 const completa = { ...semFontes, pagina: "Ensaio", completa: true, japoneses: 27, americanos: 27, ultimoCapitulo: 116, kitsuVolumes: 27, kitsuCapitulos: 116 };
 const consultadaEm = "2026-12-01T00:00:00.000Z";
@@ -202,6 +203,11 @@ test("CA-28: mudar o título mantém capa, leitura e datas, e tira a conferênci
   await t.test("o resto da obra não muda", () => {
     const manga = conferida(obra({ inicioPessoal: "2026-02-03", fonteCadastro: { provedor: "Kitsu", consultadaEm }, edicaoCapa: undefined }));
     assert.deepEqual(editar(manga, { titulo: " Ensaio certo " }).mudou, { titulo: "Ensaio certo", conferencia: undefined });
+  });
+  await t.test("CA-58: a ficha sai junto e volta com a conferência; sem título novo, ela fica", () => {
+    const manga = conferida(obra({ ficha }));
+    assert.deepEqual(editar(manga, { titulo: "Ensaio certo" }).mudou, { titulo: "Ensaio certo", conferencia: undefined, ficha: undefined });
+    assert.deepEqual(editar(manga, { generos: "Drama" }).mudou, { generos: "Drama" });
   });
   await t.test("sem o resultado antigo, a obra volta para a fila", () => {
     const manga = conferida(obra());
@@ -537,6 +543,7 @@ test("CA-31: Desfazer devolve a obra exatamente como estava", async (t) => {
     ["dados da obra", obra(), { generos: "", publicacao: "Hiatus", tempo: "30", capitulos: "300" }],
     ["números de uma obra conferida", conferida(obra()), { volumes: "30", capitulos: "300" }],
     ["título de uma obra conferida", conferida(obra()), { titulo: "Outro" }],
+    ["título de uma obra com ficha", conferida(obra({ ficha })), { titulo: "Outro" }],
     ["título com a capa do app", conferida(gravar(obra({ titulo: "Death Note", capa: undefined }))), { titulo: "Outro" }],
     ["total manual", obra({ totaisParaCalculo: { volume: { total: 12, tempoMesmoEscopo: true } } }), { totalVolumes: "15", totalCapitulos: "120" }],
   ];
@@ -553,6 +560,16 @@ test("CA-31: Desfazer devolve a obra exatamente como estava", async (t) => {
     Object.assign(atual(), { progresso: { unidade: "capitulo", valor: "59" }, situacaoPessoal: "Prioridade" });
     desfazer();
     assert.deepEqual(atual(), { ...editada, generos: "Aventura", progresso: { unidade: "capitulo", valor: "59" }, situacaoPessoal: "Prioridade" });
+  });
+  await t.test("CA-58: a ficha que chegou depois fica, menos a do título que está saindo", () => {
+    const outro = editarESalvar(obra(), { generos: "Drama" });
+    outro.atual().ficha = ficha;
+    outro.desfazer();
+    assert.deepEqual(outro.atual(), { ...gravar(obra()), ficha });
+    const titulo = editarESalvar(obra(), { titulo: "Outro" });
+    titulo.atual().ficha = { ...ficha, pagina: "Outro" };
+    titulo.desfazer();
+    assert.deepEqual(titulo.atual(), gravar(obra()));
   });
   await t.test("CA-37: desfazer outro campo não leva a nota nem as anotações que chegaram depois", () => {
     const { atual, desfazer } = editarESalvar(obra({ nota: 5 }), { generos: "Drama" });

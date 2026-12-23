@@ -217,8 +217,14 @@ progress::-moz-progress-bar { background: var(--papel); }
 .generos { display: block; font-size: 0.875rem; }
 .capa-revisao { font-size: 0.875rem; }
 .nota-obra { color: var(--papel); font-weight: 600; }
-.anotacoes { display: grid; gap: 0.4rem; }
+.anotacoes, .resumo-obra { display: grid; gap: 0.4rem; }
 .anotacoes p { white-space: pre-wrap; }
+.resumo-obra > [lang] { white-space: pre-line; line-height: 1.5; }
+.resumo-obra .encurtado { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; }
+.acoes-resumo { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.acoes-resumo [aria-disabled="true"] { color: #8e8d89; background: transparent; cursor: default; }
+.andamento-traducao { color: var(--grafite); font-size: 0.875rem; }
+.andamento-traducao:empty { display: none; }
 
 .marca-dado { display: inline-block; margin-block: 0.1rem; padding: 0 0.4rem; border: 1px solid var(--traco); border-radius: 0.25rem; color: var(--grafite); font-size: 0.8rem; line-height: 1.45; white-space: nowrap; }
 .marca-dado[data-marca="a revisar"] { border-color: var(--papel); color: var(--papel); font-weight: 600; }

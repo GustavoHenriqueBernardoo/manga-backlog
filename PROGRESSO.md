@@ -2,7 +2,7 @@
 
 ## Estado atual
 
-Aplicativo local e online para organizar mangás, escolher leituras e acompanhar capítulos e volumes. Usa JavaScript, HTML e CSS, com Node.js como lançador local. A coleção permanece no navegador, sem sincronização automática entre endereços ou dispositivos. Cadastro, importação e acompanhamento funcionam localmente; as consultas opcionais de cadastro, de capas, de volumes e capítulos e a janela Descobrir usam internet. O tempo restante é calculado sozinho, sem pedir confirmação, e usa os volumes e capítulos conferidos quando existem.
+Aplicativo local e online para organizar mangás, escolher leituras e acompanhar capítulos e volumes. Usa JavaScript, HTML e CSS, com Node.js como lançador local. A coleção permanece no navegador, sem sincronização automática entre endereços ou dispositivos. Cadastro, importação e acompanhamento funcionam localmente; as consultas opcionais de cadastro, de capas, de volumes e capítulos, da ficha da obra e a janela Descobrir usam internet. O tempo restante é calculado sozinho, sem pedir confirmação, e usa os volumes e capítulos conferidos quando existem.
 
 A versão do projeto em `develop` preserva o aplicativo e os dados existentes. Codex e Claude compartilham as regras em [AGENTS.md](AGENTS.md). A coordenação dos agentes foi concluída (`f9a2323`). A memória técnica foi consolidada neste PROGRESSO.md na etapa 2A. A etapa documental 2D-01 acrescentou ao README os links para AGENTS.md e PROGRESSO.md; o fechamento foi concluído após revisão independente favorável. O Bloco 2 foi concluído nas regras do projeto após a validação do 2D e a aprovação de Gustavo para retirar o perfil de memória; o agente principal assume o fechamento e o registro em PROGRESSO.md.
 
@@ -12,9 +12,7 @@ O salvamento fica como está, por decisão de Gustavo: a coleção no navegador 
 
 ### Etapas do plano de melhorias
 
-Avaliado em 23/12, com 7 etapas; cada uma espera a aprovação de Gustavo. Feitas: 1, atualizar a leitura; 2, arrumar os botões; 3, edição única; 4, nota, anotações, ordenação e "O que ler agora"; 5, Descobrir, parte 1; e 6, Descobrir, parte 2. Falta 1:
-
-- **Etapa 7 (M), ficha:** autor, revista e resumo em português.
+Avaliado em 23/12, com 7 etapas, todas feitas: 1, atualizar a leitura; 2, arrumar os botões; 3, edição única; 4, nota, anotações, ordenação e "O que ler agora"; 5, Descobrir, parte 1; 6, Descobrir, parte 2; e 7, ficha. Próximo passo, se Gustavo autorizar: a revisão conjunta do Juiz e, depois dela, levar a `develop` à `main`.
 
 ### O que melhorar no que já existe
 
@@ -29,6 +27,13 @@ Capas e cadastro:
 - Em Descobrir, um título da coleção que reúne duas séries, como "Tokyo Ghoul + :re", não é reconhecido, e a obra oferece "Quero ler". Uma obra incluída em outra aba só aparece marcada depois de recarregar.
 - Em "Para você", um título que reúne duas séries também não é reconhecido como base; a tela diz qual, e as outras seguem. Sugestão: dizer, no cartão, quando a obra é do mesmo autor de uma das escolhidas, dado que a MangaBaka já manda.
 - A obra que a MangaBaka não liga a um código da Kitsu não aparece na busca nem em Descobrir. Não houve nenhuma nas 251 obras da medição.
+
+Ficha da obra:
+
+- Ela é buscada uma vez por página. Um resumo em português que surja depois, ou uma mudança de revista, só entra se o título for corrigido. Sugestão: refazer junto com a conferência das obras em andamento.
+- Autor, revista e resumo não podem ser escritos à mão em Editar; ficou para depois, como aprovado. Obra sem página na Wikipédia fica sem eles.
+- O resumo vem do começo da página, que às vezes fala mais da publicação do que da história.
+- Autor e revista não entram na busca nem nos filtros do catálogo.
 
 Outras telas:
 
@@ -47,10 +52,12 @@ Outras telas:
 
 Aparelho real, Safari, Firefox, leitor de tela, letra ampliada fora da janela Editar e o endereço publicado. O celular foi sempre simulado. No Safari, conferir se o foco volta ao botão "Manutenção" ao fechar uma janela. Num aparelho, conferir em Editar se o teclado cobre "Salvar alterações" ou as anotações e se as datas aparecem inteiras.
 
+"Traduzir resumo" no Chrome de verdade: se o botão aparece, se o idioma baixa e se a tradução é boa. Nos testes, o tradutor foi simulado; no navegador do app do Claude, a consulta ao tradutor não responde, e o botão não aparece.
+
 ### Outras pendências
 
-- **Juiz:** o último parecer vale para `990c27e`. Sem revisão, para a passada conjunta antes da `main`: as correções do DEF-23 e do DEF-24 (`df27284`) e a Etapa 6. Nenhum P3 em aberto.
-- **Publicação:** as Etapas 1 a 6 estão só na `develop`; o endereço publicado continua na versão anterior. Levar à `main` depende de Gustavo.
+- **Juiz:** o último parecer vale para `990c27e`. Sem revisão, para a passada conjunta antes da `main`: as correções do DEF-23 e do DEF-24 (`df27284`) e as Etapas 6 e 7. Nenhum P3 em aberto.
+- **Publicação:** as Etapas 1 a 7 estão só na `develop`; o endereço publicado continua na versão anterior. Levar à `main` depende de Gustavo.
 - Confirmar duas regras em uso que o Juiz deixou para Gustavo: com leitura por volume iniciada, um número da coleção menor que o da edição americana fica "a revisar", em vez de virar o total japonês; e o total de livros 2 em 1 cresce sem perguntar também em obra completa, porque essa edição pode ainda estar saindo. Recomendação: manter as duas.
 - No próximo trabalho que afetar a coleção, verificar abertura, restauração e recuperação de falhas com dados fictícios em perfil separado.
 - Reavaliar o armazenamento somente quando medições justificarem uma mudança. A migração para IndexedDB não foi aprovada.
@@ -102,6 +109,13 @@ Aparelho real, Safari, Firefox, leitor de tela, letra ampliada fora da janela Ed
   - **Para você:** aprovada por Gustavo em 23/12, com o envio dos títulos e códigos de até 5 obras à MangaBaka, só ao tocar em "Buscar sugestões". O app propõe as de nota 7 ou mais, da maior para a menor, e depois as lidas ou em leitura mais recentes sem nota; a pessoa troca, e a escolha vale até a página fechar. Nada disso é gravado, nem a autorização: cada busca é um toque.
   - **Como as sugestões são pedidas:** o código de cada obra vem de `/v1/series/search`, por nome igual em qualquer idioma, com o mangá antes de homônimos; um título de cada vez, porque a MangaBaka recusou a sétima busca seguida. Os códigos ficam na memória da página. As parecidas vêm de `/v2/series/mix`, em teste e sem reserva: resposta que não dá para ler é falha, dita na aba, e as outras listas seguem. São no máximo 120 obras; a versão 1 do mesmo recurso gasta seis vezes mais. O que já está na coleção não aparece, e o app pede outra página até juntar 10 obras novas.
   - Referência: `listasDeDescobrir`, `consultarFonte`, `buscarObras`, `consultarMangaBaka`, `completarNaKitsu`, `listarObras`, `obrasParaSugerir`, `codigoNaMangaBaka`, `listarSugestoes`, `configurarDescobrir` e `ignorarCliqueAoAbrir` em [app.js](app.js); `#dialog-descobrir` em [index.html](index.html).
+- **Ficha da obra:** aprovada por Gustavo em 23/12, com as cinco recomendações. Autor, arte e revista vêm da página da Wikipédia em inglês que a conferência já achou; o resumo, da mesma página em português, pelo link entre as línguas, e, sem ela, do começo da página em inglês.
+  - **Consulta:** segue a autorização da conferência, sem outro botão; quem já tinha autorizado não é perguntado de novo, e o aviso da janela passou a citar a Wikipédia em português. Vem depois dos números, em lotes de 20 obras, com dois pedidos por lote. A ficha só é pedida de novo se a conferência passar a outra página. Uma página sem dados recebe ficha vazia, para não ser pedida sempre.
+  - **Dados:** campo opcional `ficha`, que vai no backup e que as versões anteriores ignoram e preservam. Título novo tira a ficha, e "Desfazer" a devolve. Um nome que não dá para ler é descartado; numa página com várias obras, em dúvida, nenhum autor aparece.
+  - **Resumo:** até 1.500 letras, cortado no fim de uma frase, sem os parênteses com o nome em japonês. Acima de 320 letras, aparece em quatro linhas, com "Ler mais", porque alguns contam partes da história. A licença CC BY-SA pede o link da página e o aviso de tradução.
+  - **Tradução:** só por clique, com o tradutor do próprio navegador (`Translator`, no Chrome para computador), gratuito e sem enviar o texto. O resultado substitui o texto em inglês na coleção, e o link leva ao original. Sem o recurso, o botão não aparece.
+  - **Fontes descartadas:** o MangaDex, que tem resumos em português, não abre neste computador; a MangaBaka e a Kitsu só têm resumo em inglês, e nenhuma informa a revista.
+  - Referência: `lerNomes`, `limparResumo`, `precisaDeFicha`, `fichaValida` e `consultarFichas` em [contagens.js](contagens.js); `gravarFichas`, `buscarFichas`, `criarResumoDaObra`, `consultarTradutor` e `traduzirResumo` em [app.js](app.js).
 - **Servidor aberto antes de uma atualização:** ele não entrega arquivos novos, como [contagens.js](contagens.js). O app avisa para fechar e abrir de novo, sem tocar nos dados. Referência: `mensagemDeValidacaoDaColecao` em [app.js](app.js).
 - **Skills de design (só neste projeto, só no Claude Code):** `frontend-design`, da Anthropic (`c9308d8`), e Impeccable 4.13.20, em `.claude/skills/`, cada uma com a sua licença Apache 2.0; a do Impeccable veio do pacote npm oficial da mesma versão. São ferramentas de trabalho, não fazem parte do app.
   - **Hooks do Impeccable, que rodam sozinhos:** `SessionStart`, `PostToolUse` (depois de `Edit` ou `Write`) e `Stop`, em `.claude/settings.local.json`. Só analisam e avisam o Claude; o aviso pede correção, mas mudança de aparência continua dependendo da aprovação de Gustavo. Desligar: `/impeccable hooks off`.
@@ -111,6 +125,10 @@ Aparelho real, Safari, Firefox, leitor de tela, letra ampliada fora da janela Ed
 
 ## Validações
 
+- Etapa 7 das melhorias, ficha (23/12, Claude Code, a partir de `8e316a6`), EXECUTADA E APROVADA com coleção fictícia, noutra porta, com o armazenamento vazio no início e apagado no fim. Critérios: CA-54, autor, arte e revista; CA-55, nada sai antes da autorização, e nenhum pedido repetido; CA-56, resumo em português primeiro, com crédito; CA-57, tradução no aparelho, e falha que mantém o inglês; CA-58, só a ficha muda, com backup, título e "Desfazer".
+  `node --test` com 1.041 aprovados, 80 novos, a maioria em `testes/ficha.test.js`; 34 defeitos plantados, todos detectados. Nas fontes reais, 56 obras públicas: autor e revista em todas, resumo em português em 39 e em inglês em 17, com 5 pedidos. A versão publicada e a anterior abrem e regravam a coleção com ficha sem diferença.
+  Na tela, em 1280×800, 390×844 e 320×700, com as fontes reais: autorização, ficha, "Ler mais", "+1" com o resumo aberto, título corrigido e desfeito, e a tradução pelo teclado, simulada. Sem erro no console. No caminho, corrigido com teste: o "+1" encurtava um resumo aberto.
+  Limites: tradutor real NÃO EXECUTADO; celular simulado, sem aparelho real, Safari, Firefox nem leitor de tela; coleção pessoal não aberta. Juiz não proposto, porque é campo opcional e tela; entra na revisão conjunta. Etapa fechada.
 - Etapa 6 das melhorias, Descobrir, parte 2 (23/12, Claude Code, a partir de `999b885`), EXECUTADA E APROVADA com coleção fictícia, noutra porta, com o armazenamento vazio no início e apagado no fim. Critérios: CA-48, "Novidades" e a reserva; CA-49, nada da coleção sai antes do toque, e só títulos e códigos das obras mostradas; CA-50, proposta e troca de até 5; CA-51, sem o que já está na coleção, e "Quero ler" como nas outras; CA-52, falhas ditas na tela, sem afetar as outras listas; CA-53, coleção e backups no mesmo formato.
   `node --test` com 961 aprovados, 22 novos em `testes/descobrir.test.js`. Na tela, com as fontes reais, em 1280×800, 390×844 e 320×700: endereços pedidos conferidos um a um, clique duplo, obra inventada, título comprido, "Ver mais", falha simulada das sugestões e da MangaBaka inteira, teclado real e uma obra cadastrada de ponta a ponta. Sem erro no console.
   Limites: celular simulado, sem aparelho real, Safari, Firefox nem leitor de tela; coleção pessoal não aberta; sem defeitos plantados, porque a etapa não muda conta nem dado salvo. Juiz não proposto pelo mesmo motivo; entra na revisão conjunta. Etapa fechada.
@@ -158,3 +176,4 @@ Aparelho real, Safari, Firefox, leitor de tela, letra ampliada fora da janela Ed
 - 2026-12-23 — Etapa 2 das melhorias: menu "Manutenção" com as pendências, "Remover mangá" separado e em vermelho, obra nova em "Quero ler: próximos" com as capas para escolher (`5dfae09`); falhas da releitura corrigidas e pendências documentadas (`a72fb81`); parecer APROVADO, também para o DEF-13 a DEF-15; DEF-16 e DEF-17 corrigidos depois dele, sem novo parecer; etapa fechada.
 - 2026-12-23 — Etapa 5 das melhorias: janela "Descobrir", com mangás populares, bem avaliados e links de lançamentos no Brasil, busca do cadastro por nomes brasileiros e MangaBaka como fonte nova, com a Kitsu de reserva (`990c27e`); parecer APROVADO; DEF-23 e DEF-24 corrigidos depois dele, sem novo parecer; etapa fechada.
 - 2026-12-23 — Etapa 6 das melhorias: em "Descobrir", a aba "Novidades", no lugar de "Em alta", e "Para você", com sugestões a partir de até 5 obras da coleção; sem parecer do Juiz, que fica para a revisão conjunta; etapa fechada.
+- 2026-12-23 — Etapa 7 das melhorias: autor, arte, revista e resumo nos detalhes, vindos da Wikipédia junto com a conferência, e "Traduzir resumo" com o tradutor do navegador; sem parecer do Juiz, que fica para a revisão conjunta; etapa fechada. Com ela, o plano de 7 etapas termina.
