@@ -14,11 +14,15 @@ const filtroPublicacao = document.querySelector("#filtro-publicacao");
 const filtroTempo = document.querySelector("#filtro-tempo");
 const botaoLimparFiltros = document.querySelector("#limpar-filtros");
 const resultadoCatalogo = document.querySelector("#resultado-catalogo");
+const ordenarPor = document.querySelector("#ordenar-por");
 const mensagemLeitura = document.querySelector("#mensagem-leitura");
 const tituloCatalogo = document.querySelector("#titulo-previa");
 const painelImportacao = document.querySelector("#painel-importacao");
 const continuarLendo = document.querySelector("#continuar-lendo");
 const leiturasAtuais = document.querySelector("#leituras-atuais");
+const lerAgora = document.querySelector("#ler-agora");
+const verOutras = document.querySelector("#ver-outras");
+const sugestoes = document.querySelector("#sugestoes");
 const detalhesDesktop = document.querySelector("#detalhes-desktop");
 const detalhesCelular = document.querySelector("#detalhes-celular");
 const detalhesObra = document.querySelector("#detalhes-obra");
@@ -54,14 +58,16 @@ const formatoBackup = "manga-backlog:backup";
 // O que um passo da leitura altera, e que "Desfazer" devolve.
 const camposDaLeitura = ["progresso", "situacaoPessoal", "inicioPessoal", "conclusaoPessoal"];
 // O que a janela Editar altera além da leitura. A conferência, que ela também refaz, é tratada à parte.
-const camposDaObra = ["titulo", "generos", "publicacao", "volumes", "capitulos", "tempo", "totaisParaCalculo", "capa", "edicaoCapa"];
+const camposDaObra = ["nota", "anotacoes", "titulo", "generos", "publicacao", "volumes", "capitulos", "tempo", "totaisParaCalculo", "capa", "edicaoCapa"];
 // Campos da janela Editar, na ordem da tela.
 const rotulosDaEdicao = {
   valor: "Último lido", unidade: "Contar por", situacao: "Minha leitura", inicio: "Data de início", conclusao: "Data de conclusão",
-  titulo: "Título", generos: "Gênero", publicacao: "Publicação", volumes: "Volumes", capitulos: "Capítulos", tempo: "Tempo estimado",
+  nota: "Minha nota", anotacoes: "Minhas anotações", titulo: "Título", generos: "Gênero", publicacao: "Publicação", volumes: "Volumes", capitulos: "Capítulos", tempo: "Tempo estimado",
   totalVolumes: "Total de volumes", totalCapitulos: "Total de capítulos",
 };
 const unidadesProgresso = ["capitulo", "volume"];
+const sugestoesPorVez = 4;
+const ordemAlfabetica = new Intl.Collator("pt-BR", { numeric: true, ignorePunctuation: true });
 const enderecoLocal = "http://127.0.0.1:43295";
 const pastaPublicada = "/manga-backlog/";
 const estaNoGitHubPages = location.protocol === "https:" && location.hostname.endsWith(".github.io")
@@ -69,6 +75,7 @@ const estaNoGitHubPages = location.protocol === "https:" && location.hostname.en
 const podeSalvar = location.origin === enderecoLocal || estaNoGitHubPages;
 const chaveColecao = estaNoGitHubPages ? `manga-backlog:colecao:${pastaPublicada}` : "manga-backlog:colecao";
 const chaveConferencia = estaNoGitHubPages ? `manga-backlog:conferencia:${pastaPublicada}` : "manga-backlog:conferencia";
+const chaveOrdem = estaNoGitHubPages ? `manga-backlog:ordem:${pastaPublicada}` : "manga-backlog:ordem";
 let importacaoAtual = 0;
 let colecaoSalva = null;
 let colecaoEmPrevia = null;
@@ -86,6 +93,8 @@ let abertosEm = 0;
 /** Altura da capa na tela antes e depois de abrir os detalhes ao lado; só diferem quando a página acabou e não deu para rolar. */
 let alturasAoAbrir = [0, 0];
 let ultimoToque = 0;
+/** Posição, em filaDeLeitura, da primeira obra à vista em "O que ler agora". */
+let primeiraSugestao = 0;
 const capasIndisponiveis = new Map();
 const cadastroAssistido = configurarCadastroAssistido();
 configurarBackup();
@@ -120,6 +129,11 @@ abrirFiltros.addEventListener("click", () => {
 filtroPublicacao.addEventListener("change", atualizarCatalogo);
 filtroTempo.addEventListener("input", atualizarCatalogo);
 botaoLimparFiltros.addEventListener("click", limparFiltros);
+ordenarPor.addEventListener("change", () => {
+  ordenarCatalogo();
+  guardarOrdem();
+});
+verOutras.addEventListener("click", mostrarOutrasSugestoes);
 salvar.addEventListener("click", salvarPrevia);
 botaoAdicionarManga.addEventListener("click", () => {
   if (!podeGerenciarColecao()) return;
@@ -148,7 +162,10 @@ menuManutencao.addEventListener("click", (evento) => {
 document.querySelector("#importar-planilha").addEventListener("click", () => arquivo.click());
 abrirManutencao.hidden = document.querySelector("#dica-backup").hidden = !podeSalvar;
 avisoEndereco.hidden = podeSalvar;
-if (podeSalvar) carregarColecaoSalva();
+if (podeSalvar) {
+  recuperarOrdem();
+  carregarColecaoSalva();
+}
 atualizarBotaoAdicionar();
 
 arquivo.addEventListener("change", async () => {
@@ -231,7 +248,7 @@ function validarColecao(colecao) {
     throw new Error("Formato de coleção inválido.");
   }
   const ids = new Set();
-  const camposTexto = ["generos", "publicacao", "volumes", "capitulos", "tempo", "inicio", "conclusao", "inicioPessoal", "conclusaoPessoal"];
+  const camposTexto = ["generos", "publicacao", "volumes", "capitulos", "tempo", "inicio", "conclusao", "inicioPessoal", "conclusaoPessoal", "anotacoes"];
   for (const [indice, manga] of colecao.mangas.entries()) {
     const titulo = typeof manga?.titulo === "string" ? manga.titulo.trim().slice(0, 160) : "";
     const falha = (motivo) => new Error(titulo ? `Obra ${indice + 1} («${titulo}»): ${motivo}` : `Obra ${indice + 1}: ${motivo}`);
@@ -247,6 +264,7 @@ function validarColecao(colecao) {
       || (Object.hasOwn(manga, "progresso") && !progressoValido(manga.progresso?.unidade, manga.progresso?.valor))) {
       throw falha("dados de leitura inválidos.");
     }
+    if (manga.nota != null && !notaValida(manga.nota)) throw falha("nota inválida.");
     if (Object.hasOwn(manga, "totaisParaCalculo")) {
       const totais = manga.totaisParaCalculo;
       if (!totais || typeof totais !== "object" || Array.isArray(totais)
@@ -1549,7 +1567,7 @@ function pedirRemocao(manga) {
   if (!podeGerenciarColecao()) return;
   idParaRemover = manga.id;
   const nome = manga.generos ? `${manga.titulo} (${manga.generos})` : manga.titulo;
-  avisoRemover.textContent = `Remover “${nome}” da coleção? O progresso salvo desta obra também será removido.`;
+  avisoRemover.textContent = `Remover “${nome}” da coleção? O progresso, a nota e as anotações desta obra também serão removidos.`;
   erroRemover.textContent = "";
   dialogoRemover.showModal();
 }
@@ -1616,9 +1634,11 @@ function mostrarCatalogo(mangas, titulo, podeEditar = false, preservarFiltros = 
   tituloCatalogo.textContent = titulo === "Coleção salva" ? "Catálogo" : titulo;
   mensagemLeitura.textContent = "";
   titulos.replaceChildren(...mangas.map(criarEntradaCatalogo));
+  ordenarCatalogo();
   previa.hidden = false;
   atualizarResumo();
   mostrarLeiturasAtuais();
+  mostrarSugestoes();
   seletorDeCapa.atualizarPendencias();
   if (preservarFiltros) atualizarCatalogo();
   else limparFiltros();
@@ -1631,13 +1651,16 @@ function alterarVisualizacao(capas) {
   modoLista.setAttribute("aria-pressed", String(!capas));
 }
 
-function criarEntradaCatalogo(manga) {
+/** @param {Record<string, any>} manga @param {number} posicao na coleção @returns {HTMLLIElement} */
+function criarEntradaCatalogo(manga, posicao) {
   const linha = document.createElement("li");
+  linha.dataset.posicao = String(posicao);
   linha.dataset.id = manga.id ?? "";
   linha.dataset.titulo = normalizarBusca(manga.titulo);
   linha.dataset.leitura = situacaoAtual(manga);
   linha.dataset.publicacao = classificarPublicacao(manga.publicacao);
   linha.dataset.tempoMaximo = String(horasMaximasEstimadas(manga.tempo) ?? "");
+  linha.dataset.nota = String(manga.nota ?? "");
   const abrir = criarBotao(manga.titulo, () => abrirDetalhes(manga, abrir), "entrada-catalogo");
   abrir.setAttribute("aria-expanded", String(obraAberta === manga || !!manga.id && obraAberta?.id === manga.id));
   abrir.setAttribute("aria-controls", "detalhes-obra");
@@ -1645,6 +1668,42 @@ function criarEntradaCatalogo(manga) {
   abrir.replaceChildren(miniaturaDaObra(manga), texto, seloLeitura(manga), resumoProgresso(manga));
   linha.append(abrir);
   return linha;
+}
+
+/**
+ * Compara duas obras pelos dados da linha de cada uma no catálogo, os mesmos dos filtros. No empate, vale a ordem da coleção.
+ * @param {string} ordem valor de "Ordenar por" @param {DOMStringMap} a @param {DOMStringMap} b @returns {number}
+ */
+function compararObras(ordem, a, b) {
+  const naColecao = Number(a.posicao) - Number(b.posicao);
+  if (ordem === "recentes") return -naColecao;
+  if (ordem === "titulo") return ordemAlfabetica.compare(a.titulo, b.titulo) || naColecao;
+  // Sem nota ou sem tempo, a obra vai para o fim. Nota 0 é uma nota; "0 h" vale como tempo ausente.
+  if (ordem === "nota") return Number(b.nota || -1) - Number(a.nota || -1) || naColecao;
+  if (ordem === "tempo") return (Number(a.tempoMaximo) || Number.MAX_VALUE) - (Number(b.tempoMaximo) || Number.MAX_VALUE) || naColecao;
+  return naColecao;
+}
+
+/** Arruma as linhas que já estão na tela, sem refazê-las. */
+function ordenarCatalogo() {
+  const linhas = [...titulos.children];
+  const arrumadas = linhas.toSorted((a, b) => compararObras(ordenarPor.value, a.dataset, b.dataset));
+  if (arrumadas.some((linha, indice) => linha !== linhas[indice])) titulos.replaceChildren(...arrumadas);
+}
+
+/** A ordem escolhida fica neste navegador, fora da coleção e do backup. Sem espaço para gravar, ela vale até recarregar. */
+function guardarOrdem() {
+  try {
+    if (podeSalvar) localStorage.setItem(chaveOrdem, ordenarPor.value);
+  } catch { /* A ordem na tela já mudou, e nenhum dado se perde. */ }
+}
+
+/** Um valor que não está na lista é ignorado. Sem acesso ao armazenamento, quem avisa é a abertura da coleção. */
+function recuperarOrdem() {
+  try {
+    const guardada = localStorage.getItem(chaveOrdem);
+    if ([...ordenarPor.options].some((opcao) => opcao.value === guardada)) ordenarPor.value = guardada;
+  } catch { /* Fica a ordem da coleção. */ }
 }
 
 function seloLeitura(manga) {
@@ -1657,14 +1716,15 @@ function seloLeitura(manga) {
 
 /**
  * @param {Record<string, any>} manga
- * @param {boolean} [comTempo] falso no cartão de leitura, que mostra o tempo restante à parte
+ * @param {boolean} [noCatalogo] falso no cartão de leitura, que não traz a nota e mostra o tempo restante à parte
  * @returns {HTMLElement}
  */
-function resumoProgresso(manga, comTempo = true) {
+function resumoProgresso(manga, noCatalogo = true) {
   const bloco = criarTexto("span", "", "resumo-progresso");
   const dados = dadosDeProgresso(manga);
+  if (manga.nota != null && noCatalogo) bloco.append(criarTexto("span", `Nota ${escreverNota(manga.nota)}`, "nota-obra"));
   if (dados.registro) bloco.append(criarTexto("span", dados.registro));
-  if (dados.tempo && comTempo) bloco.append(criarTextoComMarca("span", dados.tempo, dados.motivoRevisao && "a revisar"));
+  if (dados.tempo && noCatalogo) bloco.append(criarTextoComMarca("span", dados.tempo, dados.motivoRevisao && "a revisar"));
   else if (!dados.registro && manga.tempo && situacaoAtual(manga) !== "Já li") {
     bloco.append(criarTexto("span", manga.tempo + " estimadas"));
   }
@@ -1701,6 +1761,68 @@ function mostrarLeiturasAtuais() {
   const lendo = catalogoEditavel ? catalogo.filter((manga) => situacaoAtual(manga) === "Lendo") : [];
   continuarLendo.hidden = !lendo.length;
   leiturasAtuais.replaceChildren(...lendo.map((manga) => criarCartaoLeitura(manga)));
+}
+
+/**
+ * Fila de "O que ler agora": o "Quero ler", com a prioridade primeiro e, em cada grupo, as mais curtas. Sem tempo, a obra
+ * fica no fim do grupo; no empate, vale a ordem da coleção.
+ * @param {Record<string, any>[]} mangas @returns {Record<string, any>[]}
+ */
+function filaDeLeitura(mangas) {
+  const grupos = gruposDeLeitura["quero-ler"];
+  const grupo = (manga) => grupos.indexOf(situacaoAtual(manga));
+  const tempo = (manga) => horasMaximasEstimadas(manga.tempo) || Number.MAX_VALUE;
+  return mangas.filter((manga) => grupo(manga) >= 0).sort((a, b) => grupo(a) - grupo(b) || tempo(a) - tempo(b));
+}
+
+/** Mostra a faixa. Ela só é refeita quando algo nela muda, para não perder um toque no meio. */
+function mostrarSugestoes() {
+  const fila = catalogoEditavel ? filaDeLeitura(catalogo) : [];
+  lerAgora.hidden = !fila.length;
+  verOutras.hidden = fila.length <= sugestoesPorVez;
+  if (verOutras.hidden || primeiraSugestao >= fila.length) primeiraSugestao = 0;
+  // Depois da última obra, a faixa recomeça pela primeira.
+  const daVez = Array.from({ length: Math.min(sugestoesPorVez, fila.length) }, (_, indice) => fila[(primeiraSugestao + indice) % fila.length]);
+  const conteudo = JSON.stringify(daVez.map((manga) => [manga.id, manga.titulo, enderecoDaCapa(manga), ...descreverSugestao(manga)]));
+  if (sugestoes.dataset.conteudo === conteudo) return;
+  sugestoes.dataset.conteudo = conteudo;
+  // Quem está num botão da faixa, ou volta para ele ao fechar os detalhes, continua na mesma obra.
+  const [emFoco, aoFechar] = [document.activeElement, origemDetalhes].map((elemento) => [...sugestoes.children].find((item) => item.contains(elemento))?.dataset.id);
+  sugestoes.replaceChildren(...daVez.map(criarSugestao));
+  if (emFoco) (sugestaoDaObra(emFoco) ?? verOutras).focus({ preventScroll: true });
+  if (aoFechar) origemDetalhes = sugestaoDaObra(aoFechar) ?? origemDetalhes;
+}
+
+function mostrarOutrasSugestoes() {
+  primeiraSugestao = (primeiraSugestao + sugestoesPorVez) % filaDeLeitura(catalogo).length;
+  mostrarSugestoes();
+  sugestoes.scrollLeft = 0;
+}
+
+/** @param {Record<string, any>} manga @returns {string[]} grupo no "Quero ler" e, se houver, tempo e tamanho ou até onde a pessoa já leu */
+function descreverSugestao(manga) {
+  const unidade = unidadesProgresso.toReversed().find((nome) => totalParaCalculo(manga, nome) !== null);
+  const tamanho = dadosDeProgresso(manga).registro || unidade && contarUnidades(totalParaCalculo(manga, unidade), unidade);
+  const dados = [horasMaximasEstimadas(manga.tempo) && manga.tempo.trim(), tamanho].filter(Boolean).join(" · ");
+  return [situacaoAtual(manga), dados].filter(Boolean);
+}
+
+/** @param {Record<string, any>} manga @returns {HTMLLIElement} */
+function criarSugestao(manga) {
+  const item = document.createElement("li");
+  item.dataset.id = manga.id;
+  // A obra pode ter sido editada sem que nada mudasse na faixa; por isso, vale a que está no catálogo agora.
+  const abrir = criarBotao("", () => abrirDetalhes(catalogo.find(({ id }) => id === manga.id), abrir), "sugestao");
+  const texto = criarTexto("span", "", "texto-sugestao");
+  texto.append(criarTexto("span", manga.titulo, "titulo-entrada"), ...descreverSugestao(manga).map((linha) => criarTexto("span", linha)));
+  abrir.append(miniaturaDaObra(manga), texto);
+  item.append(abrir);
+  return item;
+}
+
+/** @param {string} id @returns {HTMLElement | undefined} botão da obra em "O que ler agora", se ela estiver à vista ali */
+function sugestaoDaObra(id) {
+  return [...sugestoes.children].find((item) => item.dataset.id === id)?.firstElementChild;
 }
 
 /** @param {Record<string, any>} manga em leitura ou recém-terminada pelo próprio cartão @returns {HTMLLIElement} */
@@ -2014,10 +2136,17 @@ function atualizarObraVisivel(obra, peloCartao = false) {
   catalogo = catalogo.map((item) => item.id === obra.id ? obra : item);
   if (obraAberta?.id === obra.id) obraAberta = obra;
   const entrada = [...titulos.children].find((item) => item.dataset.id === obra.id);
+  let manterAltura = () => {};
   if (entrada) {
-    const nova = criarEntradaCatalogo(obra);
-    if (entrada.contains(origemDetalhes)) origemDetalhes = nova.firstElementChild;
+    const nova = criarEntradaCatalogo(obra, catalogo.indexOf(obra));
+    if (entrada.contains(origemDetalhes)) {
+      origemDetalhes = nova.firstElementChild;
+      // Com outra nota, título ou tempo, a obra pode mudar de lugar no catálogo; a página acompanha quem a abriu por ali.
+      const altura = entrada.getBoundingClientRect().top;
+      if (!abertosPelaLeitura && !entrada.hidden) manterAltura = () => { if (!nova.hidden) levarAAltura(nova, altura); };
+    }
     entrada.replaceWith(nova);
+    ordenarCatalogo();
   }
   atualizarResumo();
   atualizarCatalogo();
@@ -2029,9 +2158,11 @@ function atualizarObraVisivel(obra, peloCartao = false) {
   const lendo = situacaoAtual(obra) === "Lendo";
   if (cartao && (lendo || peloCartao)) cartao.replaceWith(criarCartaoLeitura(obra));
   else if (cartao || lendo) mostrarLeiturasAtuais();
+  mostrarSugestoes();
   atualizarFundo();
+  manterAltura();
   if (abertosPelaLeitura && obraAberta?.id === obra.id) {
-    origemDetalhes = cartaoDaObra(obra.id)?.querySelector(".titulo-entrada")
+    origemDetalhes = cartaoDaObra(obra.id)?.querySelector(".titulo-entrada") ?? sugestaoDaObra(obra.id)
       ?? [...titulos.children].find((item) => item.dataset.id === obra.id)?.firstElementChild;
   }
 }
@@ -2048,6 +2179,7 @@ function atualizarCapaVisivel(id, edicao) {
   for (const lugar of [entrada, cartaoDaObra(id), obraAberta?.id === id && detalhesObra]) {
     if (lugar) lugar.querySelector(".miniatura").replaceWith(miniaturaDaObra(manga));
   }
+  mostrarSugestoes();
   seletorDeCapa.atualizarPendencias();
   atualizarFundo();
 }
@@ -2055,7 +2187,7 @@ function atualizarCapaVisivel(id, edicao) {
 function abrirDetalhes(manga, origem) {
   obraAberta = manga;
   origemDetalhes = origem;
-  abertosPelaLeitura = !!origem.closest(".leitura-atual");
+  abertosPelaLeitura = !!(origem.closest(".leitura-atual") || origem.closest("#sugestoes"));
   abertosEmJanela = !origem.closest("#titulos");
   abertosEm = performance.now();
   for (const entrada of titulos.children) {
@@ -2119,13 +2251,17 @@ function renderizarDetalhes() {
   estado.dataset.estadoDetalhes = "";
   estado.setAttribute("role", "status");
   const leitor = document.createElement("div");
-  leitor.append(titulo, seloLeitura(manga), criarTexto("div", "", "restante-leitura"));
+  leitor.append(titulo, seloLeitura(manga));
+  if (manga.nota != null) leitor.append(criarTexto("p", `Minha nota: ${escreverNota(manga.nota)}`, "nota-obra"));
+  leitor.append(criarTexto("div", "", "restante-leitura"));
   ficha.append(miniaturaDaObra(manga), leitor);
   cabecalho.append(voltar, ficha);
   const passos = criarTexto("div", "", "acoes-dialogo passos-detalhes");
   if (catalogoEditavel) passos.append(...criarPassos(manga, true), criarBotaoEditar(manga));
   // O aviso e o que falta ler vêm depois dos botões: mudam de altura e empurrariam o "+1" entre um toque e outro.
-  detalhesObra.replaceChildren(cabecalho, passos, estado, criarTexto("div", "", "falta-ler"), criarDadosDaObra(manga));
+  const anotacoes = manga.anotacoes ? [criarTexto("div", "", "anotacoes")] : [];
+  anotacoes[0]?.append(criarTexto("h3", "Minhas anotações"), criarTexto("p", manga.anotacoes));
+  detalhesObra.replaceChildren(cabecalho, passos, estado, criarTexto("div", "", "falta-ler"), ...anotacoes, criarDadosDaObra(manga));
   mostrarRestante(manga);
 
   const capaLocal = localizarCapa(manga.titulo);
@@ -2161,12 +2297,12 @@ function criarDadosDaObra(manga) {
     ["Início da leitura", dataInicio(manga) && exibirData(dataInicio(manga))],
     ["Conclusão", dataConclusao(manga) && exibirData(dataConclusao(manga))],
   ].filter(([, valor]) => valor);
-  const notas = [["Nota de início da V2", manga.inicio], ["Nota de conclusão da V2", manga.conclusao]]
+  const textosDaPlanilha = [["Início na planilha", manga.inicio], ["Conclusão na planilha", manga.conclusao]]
     .filter(([, valor]) => typeof valor === "string" && valor.trim() && !dataIso(valor));
-  if (metadados.length || notas.length) {
+  if (metadados.length || textosDaPlanilha.length) {
     const fichaTecnica = document.createElement("dl");
     fichaTecnica.className = "metadados-obra";
-    for (const [nome, valor, marca] of [...metadados, ...notas]) {
+    for (const [nome, valor, marca] of [...metadados, ...textosDaPlanilha]) {
       fichaTecnica.append(criarTexto("dt", nome), criarTextoComMarca("dd", valor, marca));
     }
     bloco.append(criarTexto("h3", "Sobre a obra"), fichaTecnica);
@@ -2295,6 +2431,7 @@ function atualizarContagensVisiveis(obras) {
     if (cartao) preencherCartao(cartao, manga);
     if (obraAberta?.id === id) atualizarTotaisNosDetalhes(manga);
   }
+  mostrarSugestoes();
 }
 
 /** @param {Record<string, any>} manga a obra aberta nos detalhes */
@@ -2351,11 +2488,29 @@ function valoresParaEditar(obra) {
   return {
     valor: progresso?.valor.replace(".", ",") ?? "", unidade: progresso?.unidade ?? "capitulo",
     situacao: situacaoAtual(obra), inicio: dataInicio(obra), conclusao: dataConclusao(obra),
+    nota: escreverNota(obra.nota), anotacoes: obra.anotacoes ?? "",
     titulo: obra.titulo, generos: obra.generos ?? "", publicacao: publicacoes[classificarPublicacao(obra.publicacao)]?.valor ?? "",
     volumes: obra.volumes ?? "", capitulos: obra.capitulos ?? "",
     tempo: lerFaixaDeHoras(tempo) ? tempo.replace(/\s*h\s*$/i, "").replaceAll(".", ",") : tempo,
     totalVolumes: String(totais?.volume?.total ?? ""), totalCapitulos: String(totais?.capitulo?.total ?? ""),
   };
+}
+
+/** @param {unknown} nota @returns {boolean} de 0 a 10, com meio ponto */
+function notaValida(nota) {
+  return typeof nota === "number" && nota >= 0 && nota <= 10 && Number.isInteger(nota * 2);
+}
+
+/** @param {string} texto nota digitada, como "8", "8,5" ou "8.5" @returns {number | null} nulo se não for uma nota */
+function lerNota(texto) {
+  const limpo = texto.trim().replace(",", ".");
+  const nota = /^\d+(\.\d+)?$/.test(limpo) ? Number(limpo) : NaN;
+  return notaValida(nota) ? nota : null;
+}
+
+/** @param {number | null} [nota] @returns {string} como "8,5"; vazio para a obra sem nota, que não é o mesmo que nota 0 */
+function escreverNota(nota) {
+  return nota == null ? "" : nota.toLocaleString("pt-BR");
 }
 
 /** @param {string} texto horas digitadas, como "20", "2,5", "18–22" ou "18 a 22" @returns {string | null} como a coleção guarda; nulo se não der para ler */
@@ -2379,8 +2534,10 @@ function semPontoDeMilhar(texto) {
  *   `mudancas` vai para aplicarEdicao; com `motivo`, nada pode ser salvo, e `campo` é onde corrigir
  */
 function lerEdicao(antes, agora) {
+  // Nas anotações, o recuo da primeira linha é da pessoa; só as sobras do fim não contam.
+  const limpar = (campo, texto) => campo === "anotacoes" ? texto.trimEnd() : texto.trim();
   // A data de conclusão só aparece com a obra em "Lido".
-  const alterados = Object.keys(rotulosDaEdicao).filter((campo) => agora[campo].trim() !== antes[campo].trim()
+  const alterados = Object.keys(rotulosDaEdicao).filter((campo) => limpar(campo, agora[campo]) !== limpar(campo, antes[campo])
     && (campo !== "conclusao" || agora.situacao === "Já li"));
   const mudou = (campo) => alterados.includes(campo);
   const recusar = (campo, motivo) => ({ mudancas: {}, alterados: [], campo, motivo });
@@ -2406,6 +2563,11 @@ function lerEdicao(antes, agora) {
     if (agora[campo] && !data) return recusar(campo, `Confira a ${rotulosDaEdicao[campo].toLowerCase()}.`);
     mudancas[campo] = data || null;
   }
+  if (mudou("nota")) {
+    mudancas.nota = lerNota(agora.nota);
+    if (agora.nota.trim() && mudancas.nota === null) return recusar("nota", "Informe uma nota de 0 a 10, com meio ponto, como 8 ou 8,5.");
+  }
+  if (mudou("anotacoes")) mudancas.anotacoes = agora.anotacoes.trimEnd() || null;
   for (const campo of ["titulo", "generos", "publicacao"]) if (mudou(campo)) mudancas[campo] = agora[campo].trim();
   for (const campo of ["volumes", "capitulos"]) if (mudou(campo)) mudancas[campo] = semPontoDeMilhar(agora[campo]).trim();
   if (mudancas.titulo === "") return recusar("titulo", "Informe um título que não esteja vazio.");
@@ -2434,6 +2596,11 @@ function aplicarEdicao(obra, mudancas) {
   }
   if (Object.hasOwn(mudancas, "inicio")) obra.inicioPessoal = mudancas.inicio;
   if (Object.hasOwn(mudancas, "conclusao")) obra.conclusaoPessoal = mudancas.conclusao;
+  for (const campo of ["nota", "anotacoes"]) {
+    if (!Object.hasOwn(mudancas, campo)) continue;
+    if (mudancas[campo] === null) delete obra[campo];
+    else obra[campo] = mudancas[campo];
+  }
   if (titulo) trocarTitulo(obra, titulo);
   for (const campo of ["generos", "publicacao", "volumes", "capitulos", "tempo"]) {
     if (Object.hasOwn(mudancas, campo)) obra[campo] = mudancas[campo];

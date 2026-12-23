@@ -1066,7 +1066,7 @@ function simularConferidor({ mangas, autorizada = false, cheio = false, aoPedir 
       },
     },
     chaveColecao: "colecao", chaveConferencia: "conferencia", colecaoSalva: null, colecaoEmPrevia: null, importando: false, podeSalvar: true,
-    catalogo: mangas, catalogoEditavel: true, obraAberta: null, titulos: { children: [] }, leiturasAtuais: { children: [] },
+    catalogo: mangas, catalogoEditavel: true, obraAberta: null, titulos: { children: [] }, leiturasAtuais: { children: [] }, mostrarSugestoes() {},
     abrirManutencao: elemento(),
     menuManutencao: { querySelectorAll: () => [pagina("#conferir-contagens")].filter((item) => item.dataset.pendencias && !item.hidden) },
   });

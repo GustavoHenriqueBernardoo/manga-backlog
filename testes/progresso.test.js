@@ -44,7 +44,7 @@ function constanteDoApp(nome) {
 }
 
 // O app.js depende da página; por isso só as declarações são carregadas, sem executar o início do app.
-const constantes = ["publicacoes", "unidadesProgresso", "situacoesLeitura", "rotulosDeLeitura", "formatoBackup", "camposDaLeitura", "rotulosDaEdicao"].map(constanteDoApp);
+const constantes = ["publicacoes", "unidadesProgresso", "situacoesLeitura", "rotulosDeLeitura", "formatoBackup", "camposDaLeitura", "rotulosDaEdicao", "gruposDeLeitura", "sugestoesPorVez", "ordemAlfabetica"].map(constanteDoApp);
 const funcoes = codigoApp.match(/^(?:async )?function \w+\([\s\S]*?^}/gm) ?? [];
 
 /** @returns {Record<string, any>} ambiente novo, com os dois arquivos carregados em separado, como na página */
@@ -629,19 +629,19 @@ test("um toque duplo em \"Terminei\" não abre Editar, que surge no mesmo lugar"
 });
 
 /**
- * Página simulada com o catálogo e os cartões de "Continuar lendo". O título de cada item diz em que lista ele está.
+ * Página simulada com o catálogo, os cartões de "Continuar lendo" e a faixa "O que ler agora". O título de cada item diz em que lista ele está.
  * @param {Obra[]} obras
  */
 function abrirListas(obras) {
   const pagina = carregarApp();
   const criarLista = (/** @type {string} */ onde) => {
     const lista = {
-      /** @type {any[]} */ children: [],
+      /** @type {any[]} */ children: [], dataset: {},
       replaceChildren: (/** @type {any[]} */ ...itens) => { lista.children = itens; },
-      criar: (/** @type {Obra} */ obra) => {
-        const titulo = { onde, id: obra.id };
+      criar: (/** @type {Obra} */ obra, /** @type {number} */ posicao) => {
+        const titulo = { onde, id: obra.id, focus: () => { pagina.document.activeElement = titulo; } };
         const item = {
-          dataset: { id: obra.id }, obra, miniatura: "", firstElementChild: titulo, contains: (/** @type {any} */ outro) => outro === titulo,
+          dataset: { id: obra.id, posicao: String(posicao), nota: String(/** @type {any} */ (obra).nota ?? "") }, getBoundingClientRect: () => ({ top: 200 * (lista.children.indexOf(item) + (onde === "catálogo" ? leiturasAtuais.children.length : 0)) - pagina.rolagem }), obra, miniatura: "", firstElementChild: titulo, contains: (/** @type {any} */ outro) => outro === titulo,
           replaceWith: (/** @type {any} */ novo) => { lista.children = lista.children.map((atual) => (atual === item ? novo : atual)); },
           querySelector: (/** @type {string} */ seletor) => (seletor === ".miniatura" ? { replaceWith: (/** @type {string} */ nova) => { item.miniatura = nova; } } : titulo),
         };
@@ -650,15 +650,18 @@ function abrirListas(obras) {
     };
     return lista;
   };
-  const [titulos, leiturasAtuais] = [criarLista("catálogo"), criarLista("cartão")];
+  const [titulos, leiturasAtuais, sugestoes] = [criarLista("catálogo"), criarLista("cartão"), criarLista("faixa")];
   Object.assign(pagina, {
+    sugestoes, criarSugestao: sugestoes.criar, lerAgora: {}, verOutras: {}, primeiraSugestao: 0, ordenarPor: { value: "" }, document: {},
+    enderecoDaCapa: (/** @type {Obra} */ obra) => obra.capa, rolagem: 0, scrollBy: (/** @type {{top: number}} */ { top }) => { pagina.rolagem += top; },
     catalogo: obras, catalogoEditavel: true, obraAberta: null, origemDetalhes: null, abertosPelaLeitura: false, continuarLendo: {}, titulos, leiturasAtuais,
     criarEntradaCatalogo: titulos.criar, criarCartaoLeitura: leiturasAtuais.criar, seletorDeCapa: { atualizarPendencias() {} }, conferidor: { atualizar() {} },
     atualizarResumo() {}, atualizarCatalogo() {}, atualizarFundo() {},
   });
   titulos.replaceChildren(...obras.map(titulos.criar));
   pagina.mostrarLeiturasAtuais();
-  return { pagina, entradas: () => titulos.children, cartoes: () => leiturasAtuais.children, nosCartoes: () => leiturasAtuais.children.map((item) => item.dataset.id).join() };
+  pagina.mostrarSugestoes();
+  return { pagina, sugestoes: () => sugestoes.children, entradas: () => titulos.children, cartoes: () => leiturasAtuais.children, nosCartoes: () => leiturasAtuais.children.map((item) => item.dataset.id).join() };
 }
 
 test("um passo no cartão não tira nenhum outro do lugar", () => {
@@ -818,12 +821,73 @@ test("ao fechar a janela aberta pelo cartão, o foco volta para ele, mesmo depoi
   const { pagina, cartoes } = abrirListas([a, b]);
   Object.assign(pagina, { obraAberta: b, abertosPelaLeitura: true, origemDetalhes: cartoes()[1].firstElementChild });
   pagina.atualizarObraVisivel({ ...b, progresso: { unidade: "volume", valor: "11" } });
-  assert.deepEqual(pagina.origemDetalhes, { onde: "cartão", id: "b" });
+  const origem = () => [pagina.origemDetalhes.onde, pagina.origemDetalhes.id];
+  assert.deepEqual(origem(), ["cartão", "b"]);
   assert.equal(pagina.origemDetalhes, cartoes()[1].firstElementChild, "O cartão foi refeito; o foco vai para o novo.");
   pagina.atualizarObraVisivel({ ...b, situacaoPessoal: "Já li" });
-  assert.deepEqual(pagina.origemDetalhes, { onde: "catálogo", id: "b" }, "Sem cartão, resta a obra no catálogo.");
+  assert.deepEqual(origem(), ["catálogo", "b"], "Sem cartão, resta a obra no catálogo.");
   pagina.atualizarObraVisivel(b);
-  assert.deepEqual(pagina.origemDetalhes, { onde: "cartão", id: "b" });
+  assert.deepEqual(origem(), ["cartão", "b"]);
+  assert.equal(pagina.rolagem, 0, "O catálogo desce quando o cartão volta, mas quem está nas leituras não sai do lugar.");
+});
+
+test("CA-39: a janela aberta pela faixa acompanha a obra: começada, o foco volta para o cartão; desfeita, para a faixa", () => {
+  const [a, b] = ["a", "b"].map((id) => porVolume("1", { id, situacao: "Próximos", progresso: undefined }));
+  const { pagina, sugestoes, nosCartoes } = abrirListas([a, b]);
+  Object.assign(pagina, { obraAberta: b, abertosPelaLeitura: true, origemDetalhes: sugestoes()[1].firstElementChild });
+  const origem = () => [pagina.origemDetalhes.onde, pagina.origemDetalhes.id];
+  pagina.atualizarObraVisivel({ ...b, generos: "Drama" });
+  assert.deepEqual(origem(), ["faixa", "b"]);
+  pagina.atualizarObraVisivel({ ...b, situacaoPessoal: "Lendo" });
+  assert.deepEqual([sugestoes().map((item) => item.dataset.id), nosCartoes(), origem()], [["a"], "b", ["cartão", "b"]]);
+  pagina.atualizarObraVisivel(b);
+  assert.deepEqual([sugestoes().map((item) => item.dataset.id), nosCartoes(), origem()], [["a", "b"], "", ["faixa", "b"]]);
+});
+
+test("CA-39: a faixa não é refeita à toa, e quem está nela não perde o foco", () => {
+  const [lendo, a, b] = [porVolume("2", { id: "l" }), ...["a", "b"].map((id) => porVolume("1", { id, situacao: "Próximos", progresso: undefined }))];
+  const { pagina, sugestoes } = abrirListas([lendo, a, b]);
+  const antes = [...sugestoes()];
+  pagina.conferidor.refazer = () => {};
+  pagina.atualizarObraVisivel({ ...lendo, progresso: { unidade: "volume", valor: "3" } }, true);
+  pagina.atualizarObraVisivel({ ...a, inicioPessoal: "2026-01-02" });
+  assert.ok(sugestoes().every((item, indice) => item === antes[indice]), "Trocar os botões no meio de um toque faria o toque se perder.");
+  pagina.document.activeElement = sugestoes()[1].firstElementChild;
+  pagina.atualizarObraVisivel({ ...a, titulo: "Outro" });
+  assert.ok(sugestoes()[1] !== antes[1] && pagina.document.activeElement === sugestoes()[1].firstElementChild);
+});
+
+test("CA-38: com outra nota, a obra muda de lugar no catálogo, e a página acompanha quem a abriu por ali", () => {
+  const abrir = () => {
+    const obras = [9, 7, 5].map((nota, indice) => ({ ...porVolume("12", { id: "abc"[indice], situacao: "Já li" }), nota }));
+    const listas = abrirListas(obras);
+    listas.pagina.ordenarPor.value = "nota";
+    return { ...listas, obras, ordem: () => listas.entradas().map((item) => item.dataset.id).join("") };
+  };
+  const peloCatalogo = abrir();
+  const { pagina, entradas, obras } = peloCatalogo;
+  Object.assign(pagina, { obraAberta: obras[2], origemDetalhes: entradas()[2].firstElementChild });
+  pagina.atualizarObraVisivel({ ...obras[2], nota: 10 });
+  assert.deepEqual([peloCatalogo.ordem(), pagina.rolagem], ["cab", -400], "A obra subiu duas linhas; a rolagem também.");
+  assert.equal(pagina.origemDetalhes, entradas()[0].firstElementChild);
+  const peloCartao = abrir();
+  peloCartao.pagina.atualizarObraVisivel({ ...peloCartao.obras[2], nota: 10 });
+  assert.deepEqual([peloCartao.ordem(), peloCartao.pagina.rolagem], ["cab", 0], "Fora do catálogo, a página não rola.");
+  peloCartao.pagina.ordenarPor.value = "recentes";
+  peloCartao.pagina.ordenarCatalogo();
+  assert.equal(peloCartao.ordem(), "cba");
+  peloCartao.pagina.ordenarPor.value = "";
+  peloCartao.pagina.ordenarCatalogo();
+  assert.equal(peloCartao.ordem(), "abc", "A obra editada guarda a posição dela na coleção.");
+  const filtrada = abrir();
+  Object.assign(filtrada.pagina, { obraAberta: filtrada.obras[2], origemDetalhes: filtrada.entradas()[2].firstElementChild });
+  filtrada.entradas()[2].hidden = true;
+  filtrada.pagina.atualizarObraVisivel({ ...filtrada.obras[2], nota: 10 });
+  assert.equal(filtrada.pagina.rolagem, 0, "Uma obra escondida pelo filtro não tem altura para manter.");
+  const saiu = abrir();
+  Object.assign(saiu.pagina, { obraAberta: saiu.obras[2], origemDetalhes: saiu.entradas()[2].firstElementChild, atualizarCatalogo: () => { saiu.entradas()[0].hidden = true; } });
+  saiu.pagina.atualizarObraVisivel({ ...saiu.obras[2], nota: 10 });
+  assert.deepEqual([saiu.ordem(), saiu.pagina.rolagem], ["cab", 0], "Nem a que o filtro escondeu por causa da edição.");
 });
 
 test("um total que chega depois troca os passos sem perder o foco nem o toque", async (t) => {
@@ -863,6 +927,7 @@ test("um total que chega depois troca os passos sem perder o foco nem o toque", 
 test("detalhes abertos fora do catálogo ficam em janela também no computador", async (t) => {
   /** @type {[string, boolean, string, boolean][]} nome, tela compacta, lugar do botão usado e janela esperada */
   const casos = [
+    ["computador, pela faixa", false, "#sugestoes", true], ["celular, pela faixa", true, "#sugestoes", true],
     ["computador, pelo cartão", false, ".leitura-atual", true], ["computador, pelo menu Manutenção", false, ".topo", true], ["computador, pelo catálogo", false, "#titulos", false],
     ["celular, pelo cartão", true, ".leitura-atual", true], ["celular, pelo catálogo", true, "#titulos", true],
   ];
@@ -875,6 +940,7 @@ test("detalhes abertos fora do catálogo ficam em janela também no computador",
       pagina.abrirDetalhes({}, { closest: (/** @type {string} */ seletor) => (seletor === lugar ? {} : null), getBoundingClientRect: () => ({ top: 0 }) });
       assert.deepEqual([detalhesCelular.open, detalhesDesktop.hidden], [janela, janela]);
       assert.equal((janela ? detalhesCelular : detalhesDesktop).conteudo, detalhesObra);
+      assert.equal(pagina.abertosPelaLeitura, [".leitura-atual", "#sugestoes"].includes(lugar), "Do cartão ou da faixa, volta-se às leituras.");
     });
   }
 });

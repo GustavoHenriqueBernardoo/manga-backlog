@@ -50,6 +50,14 @@
         <h2 id="titulo-continuar">Continuar lendo</h2>
         <ul id="leituras-atuais"></ul>
       </section>
+      <section id="ler-agora" aria-labelledby="titulo-ler-agora" hidden>
+        <header>
+          <h2 id="titulo-ler-agora">O que ler agora</h2>
+          <button id="ver-outras" type="button" aria-controls="sugestoes">Ver outras</button>
+          <p>Do seu Quero ler: prioridade primeiro e, em cada grupo, as mais curtas.</p>
+        </header>
+        <ul id="sugestoes"></ul>
+      </section>
       <div class="area-catalogo">
       <div class="colecao">
         <header class="cabecalho-catalogo">
@@ -60,7 +68,7 @@
           </div>
         </header>
         <div id="acoes-previa" class="controles-catalogo" hidden>
-          <p id="aviso-substituicao" hidden>A coleção salva, suas situações de leitura e seu progresso serão substituídos por esta prévia. A planilha original não será alterada.</p>
+          <p id="aviso-substituicao" hidden>A coleção salva, com suas situações de leitura, seu progresso, suas notas e anotações, será substituída por esta prévia. A planilha original não será alterada.</p>
           <button id="salvar-colecao" type="button">Salvar coleção</button>
           <button id="voltar-colecao" type="button" hidden>Voltar à coleção salva</button>
         </div>
@@ -96,7 +104,18 @@
           </label>
           <button id="limpar-filtros" type="button">Limpar filtros</button>
           </div>
-          <p id="resultado-catalogo" role="status"></p>
+          <div class="linha-resultado">
+            <p id="resultado-catalogo" role="status"></p>
+            <label for="ordenar-por"><span>Ordenar por</span>
+              <select id="ordenar-por" autocomplete="off">
+                <option value="">Ordem da coleção</option>
+                <option value="recentes">Adicionadas por último</option>
+                <option value="titulo">Título (A–Z)</option>
+                <option value="nota">Minha nota</option>
+                <option value="tempo">Mais curtas primeiro</option>
+              </select>
+            </label>
+          </div>
         </div>
         <p id="mensagem-leitura" role="status"></p>
         <p id="progresso-contagens" role="status" hidden></p>
@@ -214,6 +233,8 @@
         <label>Data de início <input name="inicio" type="date" min="1900-01-01" max="9999-12-31"></label>
         <label>Data de conclusão <input name="conclusao" type="date" min="1900-01-01" max="9999-12-31"></label>
       </div>
+      <label>Minha nota, de 0 a 10 <input class="campo-curto" name="nota" inputmode="decimal" maxlength="8" autocomplete="off"></label>
+      <label>Minhas anotações <textarea name="anotacoes" rows="4"></textarea></label>
       <h3>Obra</h3>
       <label>Título <input name="titulo" autocomplete="off"></label>
       <label>Gênero <input name="generos"></label>

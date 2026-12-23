@@ -27,11 +27,12 @@ h1, h2, h3 { font-family: var(--letreiro); text-wrap: balance; }
 [hidden] { display: none !important; }
 
 /* Controles */
-button, input, select { min-height: var(--alvo); min-width: 0; font: inherit; color: inherit; border: 1px solid var(--traco); border-radius: 0.4rem; background: var(--folha); }
+button, input, select, textarea { min-height: var(--alvo); min-width: 0; font: inherit; color: inherit; border: 1px solid var(--traco); border-radius: 0.4rem; background: var(--folha); }
 button { padding: 0.4rem 0.9rem; border-color: var(--traco-leve); background: var(--folha-alta); cursor: pointer; transition: background-color 0.15s, border-color 0.15s; }
 button:not(:disabled):hover { border-color: var(--grafite); }
 button:disabled { color: #8e8d89; background: transparent; cursor: default; }
-input, select { padding: 0.35rem 0.6rem; }
+input, select, textarea { padding: 0.35rem 0.6rem; }
+textarea { line-height: 1.5; resize: vertical; }
 summary { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--papel); outline-offset: 3px; }
 a { color: var(--papel); text-underline-offset: 0.2em; }
@@ -126,6 +127,20 @@ progress::-moz-progress-bar { background: var(--papel); }
 .desfazer { padding-inline: 0.4rem; border-color: transparent; background: transparent; text-decoration: underline; text-underline-offset: 0.25em; }
 .estado-leitura:not(:empty) { margin-top: 0.5rem; }
 
+/* O que ler agora: quatro obras lado a lado; onde não cabem, a faixa rola para o lado. */
+#continuar-lendo:has(+ #ler-agora:not([hidden])) { margin-bottom: 2.5rem; }
+#ler-agora { --borda: 0.35rem; margin-bottom: 3rem; }
+#ler-agora header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 1rem; margin-bottom: 0.65rem; }
+#ler-agora h2 { font-size: 1.5rem; line-height: 1.15; }
+#ler-agora p { grid-column: 1 / -1; color: var(--grafite); font-size: 0.875rem; }
+#sugestoes { display: flex; gap: 1.25rem; margin: 0 calc(-1 * var(--borda)); padding: 0.35rem var(--borda); overflow-x: auto; scroll-padding-inline: var(--borda); list-style: none; }
+#sugestoes li { flex: 1 0 13.5rem; max-width: max(13.5rem, calc((100% - 3.75rem) / 4)); }
+.sugestao { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); align-items: center; gap: 0.85rem; width: 100%; padding: 0; border: 0; background: transparent; text-align: left; }
+.sugestao .miniatura { width: 100%; }
+.sugestao:hover .miniatura { outline: 2px solid var(--papel); outline-offset: 3px; }
+.texto-sugestao { display: grid; gap: 0.15rem; color: var(--grafite); font-size: 0.875rem; line-height: 1.4; }
+.texto-sugestao .titulo-entrada { color: var(--papel); }
+
 /* Catálogo */
 .area-catalogo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(19rem, 23rem); gap: 2rem; align-items: start; }
 .area-catalogo:not(:has(.detalhes-desktop:not([hidden]))) { grid-template-columns: minmax(0, 1fr); }
@@ -148,7 +163,8 @@ progress::-moz-progress-bar { background: var(--papel); }
 .filtros-extras { display: contents; }
 #filtro-tempo { width: 100%; }
 #aviso-substituicao { flex-basis: 100%; }
-#resultado-catalogo { flex-basis: 100%; }
+.linha-resultado { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 1rem; }
+.linha-resultado label { display: flex; align-items: center; gap: 0.6rem; }
 #resultado-catalogo, #mensagem-leitura, #progresso-contagens, .resumo-colecao { color: var(--grafite); font-size: 0.875rem; }
 :is(#mensagem-leitura, #progresso-contagens):not(:empty) { padding-bottom: 1rem; }
 
@@ -200,6 +216,9 @@ progress::-moz-progress-bar { background: var(--papel); }
 .metadados-obra dt { color: var(--grafite); }
 .generos { display: block; font-size: 0.875rem; }
 .capa-revisao { font-size: 0.875rem; }
+.nota-obra { color: var(--papel); font-weight: 600; }
+.anotacoes { display: grid; gap: 0.4rem; }
+.anotacoes p { white-space: pre-wrap; }
 
 .marca-dado { display: inline-block; margin-block: 0.1rem; padding: 0 0.4rem; border: 1px solid var(--traco); border-radius: 0.25rem; color: var(--grafite); font-size: 0.8rem; line-height: 1.45; white-space: nowrap; }
 .marca-dado[data-marca="a revisar"] { border-color: var(--papel); color: var(--papel); font-weight: 600; }
@@ -222,7 +241,8 @@ dialog::backdrop { background: #000000b3; }
 .form-colecao { display: grid; gap: 0.8rem; }
 .form-colecao h2 { font-size: 1.6rem; line-height: 1.15; }
 .form-colecao label { display: grid; gap: 0.25rem; }
-.form-colecao :is(input, select) { background: var(--tinta); }
+.form-colecao :is(input, select, textarea) { background: var(--tinta); }
+.form-colecao .campo-curto { width: 7rem; }
 :is(.form-colecao, .revisao-contagens) [role="alert"] { color: var(--erro); }
 :is(.form-colecao, .revisao-contagens) [role="alert"]:empty, #estado-contagens:empty { display: none; }
 .ajuda-cadastro, #estado-contagens { color: var(--grafite); font-size: 0.875rem; }
@@ -292,13 +312,19 @@ body:has(:is(#detalhes-celular, #dialog-editar)[open]) { overflow: hidden; }
   .abas-leitura { gap: 0.4rem; }
   .abas-leitura button { flex: 1 0 auto; padding-inline: 0.8rem; }
   .controles-catalogo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .controles-catalogo > p { grid-column: 1 / -1; }
+  .controles-catalogo > :is(p, .linha-resultado) { grid-column: 1 / -1; }
+  /* A contagem e a lista cabem na mesma linha; o nome da lista continua para o leitor de tela. */
+  .linha-resultado label { position: relative; }
+  .linha-resultado label span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  #ler-agora { --borda: 1rem; }
+  #ler-agora p { display: none; }
   .filtros-catalogo { grid-template-columns: minmax(0, 1fr) auto; }
   #abrir-filtros { display: block; }
   .filtros-extras { display: none; grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 0.75rem; }
   #abrir-filtros[aria-expanded="true"] { border-color: var(--papel); }
   #abrir-filtros[aria-expanded="true"] + .filtros-extras { display: grid; }
   .controles-catalogo :is(select, input, #filtro-leitura) { width: 100%; }
+  .controles-catalogo #ordenar-por { width: 13rem; }
 }
 
 /* Em telas muito baixas, como o celular deitado, o rodapé preso tomaria metade do formulário. */

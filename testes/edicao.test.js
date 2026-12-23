@@ -79,13 +79,14 @@ test("CA-27: abrir e salvar sem tocar em nada não muda nada, em qualquer format
     generos: ["Aventura, Drama ", "", null], situacaoPessoal: ["Já li", "Lendo", undefined], inicioPessoal: ["2026-02-03", null, undefined],
     conclusaoPessoal: ["2026-05-06", null, undefined], progresso: [{ unidade: "volume", valor: "3" }, { unidade: "capitulo", valor: "12.5" }, undefined],
     totaisParaCalculo: [{ volume: { total: 12, tempoMesmoEscopo: true } }, {}, undefined],
+    nota: [0, 8.5, 10, null, undefined], anotacoes: ["Uma linha", "Duas\n\n  linhas", "Com sobra no fim \n", "", null, undefined],
   };
   for (const [campo, valores] of Object.entries(formatos)) {
     for (const valor of valores) {
       for (const manga of [obra({ [campo]: valor }), conferida(obra({ [campo]: valor }))].map(gravar)) {
         const { mudou, mudancas } = editar(manga, {});
         assert.deepEqual([mudou, mudancas], [{}, {}], `${campo}: ${JSON.stringify(valor)}`);
-        const comEspacos = Object.fromEntries(Object.entries(app.valoresParaEditar(manga)).map(([nome, texto]) => [nome, /^(unidade|situacao|inicio|conclusao|publicacao)$/.test(nome) ? texto : ` ${texto} `]));
+        const comEspacos = Object.fromEntries(Object.entries(app.valoresParaEditar(manga)).map(([nome, texto]) => [nome, /^(unidade|situacao|inicio|conclusao|publicacao|anotacoes)$/.test(nome) ? texto : ` ${texto} `]));
         assert.deepEqual(editar(manga, comEspacos).mudou, {}, `${campo}: ${JSON.stringify(valor)}, com espaços nas pontas`);
       }
     }
@@ -110,6 +111,14 @@ test("CA-27: cada campo muda só o que é dele", async (t) => {
     ["situação", obra(), { situacao: "Prioridade" }, { situacaoPessoal: "Prioridade" }],
     ["data de início", obra(), { inicio: "2026-02-03" }, { inicioPessoal: "2026-02-03" }],
     ["data de início apagada", obra(), { inicio: "" }, { inicioPessoal: null }],
+    ["nota", obra(), { nota: " 8,5 " }, { nota: 8.5 }],
+    ["nota com ponto, trocada", obra({ nota: 7 }), { nota: "9.5" }, { nota: 9.5 }],
+    ["nota zero, que não é o mesmo que ficar sem nota", obra(), { nota: "0" }, { nota: 0 }],
+    ["nota apagada", obra({ nota: 0 }), { nota: "" }, { nota: undefined }],
+    ["anotações, com as linhas e os recuos como escritos", obra(), { anotacoes: "  Primeira\n\n\tsegunda <b>linha</b>\n \n" }, { anotacoes: "  Primeira\n\n\tsegunda <b>linha</b>" }],
+    ["só o recuo das anotações", obra({ anotacoes: "Um" }), { anotacoes: "  Um" }, { anotacoes: "  Um" }],
+    ["anotações apagadas", obra({ anotacoes: "Um" }), { anotacoes: " \n " }, { anotacoes: undefined }],
+    ["anotações só com espaços, onde não havia nenhuma", obra(), { anotacoes: " \n " }, {}],
     ["gênero", obra(), { generos: " Drama " }, { generos: "Drama" }],
     ["publicação", obra(), { publicacao: "Ongoing" }, { publicacao: "Ongoing" }],
     ["publicação sem informação", obra(), { publicacao: "" }, { publicacao: "" }],
@@ -152,6 +161,18 @@ test("o tempo aceita um número ou uma faixa, e guarda no formato de sempre", as
   }
 });
 
+test("CA-35: a nota vai de 0 a 10, com meio ponto, e aparece com vírgula", async (t) => {
+  /** @type {[string, number | null][]} */
+  const casos = [
+    ["0", 0], ["0,5", 0.5], ["8", 8], ["8,5", 8.5], ["8.5", 8.5], [" 10 ", 10], ["10,0", 10], ["08", 8], ["8,50", 8.5],
+    ["", null], ["10,5", null], ["11", null], ["100", null], ["-1", null], ["8,3", null], ["8,25", null], ["8,", null], [",5", null], ["8 5", null], ["8/10", null], ["oito", null], ["1e1", null], ["Infinity", null],
+  ];
+  for (const [digitada, nota] of casos) await t.test(JSON.stringify(digitada), () => assert.equal(app.lerNota(digitada), nota));
+  const todas = Array.from({ length: 21 }, (_, i) => i / 2);
+  assert.deepEqual(todas.filter((nota) => app.lerNota(app.escreverNota(nota)) !== nota), [], "O que o app escreve, ele lê.");
+  assert.deepEqual([0, 0.5, 8, 8.5, 10, null, undefined].map((nota) => app.escreverNota(nota)), ["0", "0,5", "8", "8,5", "10", "", ""]);
+});
+
 test("CA-27: com um campo inválido, nada é aplicado, e a janela sabe onde corrigir", async (t) => {
   /** @type {[string, Dados, Record<string, string>, string, RegExp][]} */
   const casos = [
@@ -161,6 +182,8 @@ test("CA-27: com um campo inválido, nada é aplicado, e a janela sabe onde corr
     ["trocar para volume e deixar em branco", obra(), { unidade: "volume", valor: "" }, "valor", /último volume lido ou volte a contar por capítulo/],
     ["trocar para capítulo e deixar em branco", obra({ progresso: { unidade: "volume", valor: "3" } }), { unidade: "capitulo", valor: "" }, "valor", /último capítulo lido ou volte a contar por volume/],
     ["data que não existe", obra(), { inicio: "2026-02-31" }, "inicio", /^Confira a data de início\.$/],
+    ["nota acima de dez", obra({ nota: 7 }), { nota: "11" }, "nota", /^Informe uma nota de 0 a 10, com meio ponto, como 8 ou 8,5\.$/],
+    ["nota que não é de meio ponto", obra(), { nota: "8,3" }, "nota", /meio ponto/],
     ["título vazio", obra(), { titulo: "   " }, "titulo", /não esteja vazio/],
     ["tempo ilegível", obra(), { tempo: "muito" }, "tempo", /em horas/],
     ["total quebrado", obra(), { totalVolumes: "12,5" }, "totalVolumes", /total inteiro/],
@@ -444,6 +467,11 @@ test("CA-27: uma mudança feita em outra aba não é apagada", async (t) => {
     ["a outra terminou a obra, e aqui também", obra(), { situacao: "Já li" }, { situacaoPessoal: "Já li", conclusaoPessoal: "2026-12-23" }, undefined],
     ["a outra terminou a obra, e aqui ela ia para Quero ler", obra(), { situacao: "Prioridade" }, { situacaoPessoal: "Já li" }, "situacao"],
     ["a data de conclusão de uma obra que a outra tirou de Lido", obra({ situacao: "Já li" }), { conclusao: "2026-12-20" }, { situacaoPessoal: "Lendo" }, "situacao"],
+    ["a nota mudou nas duas", obra(), { nota: "8" }, { nota: 9 }, "nota"],
+    ["a mesma nota nas duas", obra({ nota: 5 }), { nota: "8,0" }, { nota: 8 }, undefined],
+    ["a outra aba apagou a nota", obra({ nota: 5 }), { nota: "8" }, { nota: undefined }, "nota"],
+    ["as anotações mudaram nas duas", obra(), { anotacoes: "Daqui" }, { anotacoes: "De lá" }, "anotacoes"],
+    ["as anotações mudaram na outra, e aqui só a nota", obra(), { nota: "8" }, { anotacoes: "De lá" }, undefined],
     ["o título mudou nas duas", obra(), { titulo: "Um" }, { titulo: "Dois" }, "titulo"],
     ["o total manual mudou na outra", obra(), { totalVolumes: "15" }, { totaisParaCalculo: { volume: { total: 20, tempoMesmoEscopo: false } } }, "totalVolumes"],
     ["uma conferência que chegou não é conflito", obra(), { volumes: "30" }, { conferencia: conferida(obra()).conferencia }, undefined],
@@ -503,6 +531,9 @@ test("CA-31: Desfazer devolve a obra exatamente como estava", async (t) => {
     ["primeiro progresso", gravar(obra({ progresso: undefined })), { valor: "1" }],
     ["data apagada antes", obra({ inicioPessoal: null }), { inicio: "2026-01-02" }],
     ["troca por engano de uma obra lida", obra({ situacaoPessoal: "Já li", conclusaoPessoal: "2026-12-20" }), { situacao: "Lendo" }],
+    ["primeira nota e primeiras anotações", obra(), { nota: "0", anotacoes: "Um\nDois" }],
+    ["nota e anotações trocadas", obra({ nota: 8.5, anotacoes: "Um\nDois" }), { nota: "3", anotacoes: "Outra" }],
+    ["nota e anotações apagadas", obra({ nota: 0, anotacoes: "Um\nDois" }), { nota: "", anotacoes: "" }],
     ["dados da obra", obra(), { generos: "", publicacao: "Hiatus", tempo: "30", capitulos: "300" }],
     ["números de uma obra conferida", conferida(obra()), { volumes: "30", capitulos: "300" }],
     ["título de uma obra conferida", conferida(obra()), { titulo: "Outro" }],
@@ -522,6 +553,18 @@ test("CA-31: Desfazer devolve a obra exatamente como estava", async (t) => {
     Object.assign(atual(), { progresso: { unidade: "capitulo", valor: "59" }, situacaoPessoal: "Prioridade" });
     desfazer();
     assert.deepEqual(atual(), { ...editada, generos: "Aventura", progresso: { unidade: "capitulo", valor: "59" }, situacaoPessoal: "Prioridade" });
+  });
+  await t.test("CA-37: desfazer outro campo não leva a nota nem as anotações que chegaram depois", () => {
+    const { atual, desfazer } = editarESalvar(obra({ nota: 5 }), { generos: "Drama" });
+    Object.assign(atual(), { nota: 9, anotacoes: "Depois" });
+    desfazer();
+    assert.deepEqual([atual().generos, atual().nota, atual().anotacoes], ["Aventura", 9, "Depois"]);
+  });
+  await t.test("CA-37: a nota trocada depois não é desfeita", () => {
+    const { tela, atual, desfazer } = editarESalvar(obra(), { nota: "8" });
+    atual().nota = 9;
+    desfazer();
+    assert.deepEqual([atual().nota, tela.aviso], [9, "A obra mudou depois desta edição. Nada foi desfeito."]);
   });
   await t.test("se a própria mudança já foi trocada por outra, recusa", () => {
     const { tela, atual, desfazer } = editarESalvar(obra(), { valor: "75" });
@@ -603,6 +646,15 @@ test("CA-33: uma edição só cria um campo novo, opcional, e coleções das ver
   }
 });
 
+test("CA-40: nota e anotações são opcionais, passam pelo backup, e um valor estragado é recusado com o nome da obra", () => {
+  const abrir = (/** @type {Dados} */ dados) => gravar(app.lerBackup(JSON.stringify({
+    formato: "manga-backlog:backup", versao: 1, colecao: { versao: 2, arquivo: "", mangas: [obra(dados)] },
+  })).mangas[0]);
+  for (const dados of [{}, { nota: 0 }, { nota: 8.5, anotacoes: "Um\n  dois" }, { nota: null, anotacoes: null }]) assert.deepEqual(abrir(dados), gravar(obra(dados)));
+  for (const nota of [10.5, -0.5, 8.3, "8", true, {}, []]) assert.throws(() => abrir({ nota }), /^Error: Obra 1 \(«Ensaio»\): nota inválida\.$/, JSON.stringify(nota));
+  for (const anotacoes of [5, {}, ["Um"]]) assert.throws(() => abrir({ anotacoes }), /dados de leitura inválidos/, JSON.stringify(anotacoes));
+});
+
 /** Campo ou elemento fictício, com o mínimo que a janela usa. */
 class Elemento {
   /** @param {any} [pai] */
@@ -654,7 +706,7 @@ function abrirJanela(manga, { nosDetalhes = false, ligada = false } = {}) {
   const elementos = new Map();
   const no = (/** @type {string} */ seletor) => elementos.get(seletor) ?? elementos.set(seletor, new Elemento()).get(seletor);
   const maisOpcoes = no("#mais-opcoes");
-  const nomes = ["valor", "unidade", "situacao", "inicio", "conclusao", "titulo", "generos", "publicacao", "volumes", "capitulos", "tempo", "totalVolumes", "totalCapitulos"];
+  const nomes = ["valor", "unidade", "situacao", "inicio", "conclusao", "nota", "anotacoes", "titulo", "generos", "publicacao", "volumes", "capitulos", "tempo", "totalVolumes", "totalCapitulos"];
   /** @type {Record<string, any>} */
   const campos = Object.fromEntries(nomes.map((nome) => [nome, new Elemento(nome.startsWith("total") ? maisOpcoes : new Elemento())]));
   no("#form-editar").elements = campos;
@@ -699,7 +751,7 @@ test("CA-25: a janela abre com o que está gravado e o último lido já selecion
   await t.test("obra em leitura", () => {
     const { campos, no, dialogo } = abrirJanela(conferida(obra({ volumes: "25" })));
     assert.deepEqual(Object.fromEntries(Object.entries(campos).map(([nome, campo]) => [nome, campo.value])), {
-      valor: "58", unidade: "capitulo", situacao: "Lendo", inicio: "2026-01-10", conclusao: "", titulo: "Ensaio", generos: "Aventura", publicacao: "Complete",
+      valor: "58", unidade: "capitulo", situacao: "Lendo", inicio: "2026-01-10", conclusao: "", nota: "", anotacoes: "", titulo: "Ensaio", generos: "Aventura", publicacao: "Complete",
       volumes: "25", capitulos: "116", tempo: "18-22", totalVolumes: "", totalCapitulos: "",
     });
     assert.deepEqual([dialogo.open, dialogo.scrollTop, campos.valor.focado, campos.valor.selecionado], [true, 0, 1, 1]);
@@ -707,6 +759,10 @@ test("CA-25: a janela abre com o que está gravado e o último lido já selecion
     assert.match(no("#totais-em-uso").textContent, /^As contas usam 27 volumes, da conferência\./);
     assert.deepEqual([no("#ritmo-editar").textContent, no("#manter-ritmo").hidden, no("#mais-opcoes").open], ["Dá 9–11 min por capítulo.", true, false]);
     assert.equal(campos.conclusao.pai.hidden, true);
+  });
+  await t.test("CA-36: nota e anotações como foram escritas", () => {
+    const { campos } = abrirJanela(obra({ nota: 0, anotacoes: "  Um\n\n\tDois" }));
+    assert.deepEqual([campos.nota.value, campos.anotacoes.value], ["0", "  Um\n\n\tDois"]);
   });
   await t.test("obra lida, com total manual", () => {
     const { campos, no } = abrirJanela(obra({ situacaoPessoal: "Já li", conclusaoPessoal: "2026-12-20", totaisParaCalculo: { volume: { total: 12, tempoMesmoEscopo: true } } }));
@@ -785,6 +841,25 @@ test("CA-27: um erro mantém a janela aberta, com o que foi digitado e o cursor 
     assert.deepEqual([erro.textContent, campos.titulo.atributos], ["", {}], "Ao corrigir, o erro some.");
     salvar();
     assert.equal(tela.salva.mangas[0].titulo, "Outro");
+  });
+  await t.test("CA-35: nota inválida não grava nada e mostra onde corrigir", () => {
+    const { tela, campos, dialogo, erro, digitar, salvar, atual } = abrirJanela(obra({ nota: 7 }));
+    digitar("anotacoes", "Gostei");
+    digitar("nota", "8,3");
+    salvar();
+    assert.deepEqual([tela.gravacoes, dialogo.open, campos.nota.focado, campos.nota.atributos["aria-invalid"], campos.anotacoes.value], [0, true, 1, "true", "Gostei"]);
+    assert.match(erro.textContent, /^Informe uma nota de 0 a 10/);
+    digitar("nota", "8,5");
+    salvar();
+    assert.deepEqual([atual().nota, atual().anotacoes, tela.gravacoes, dialogo.open], [8.5, "Gostei", 1, false]);
+  });
+  await t.test("CA-37: nota mudada em outra aba", () => {
+    const { tela, erro, digitar, salvar, atual } = abrirJanela(obra({ nota: 7 }));
+    digitar("nota", "8");
+    tela.salva.mangas[0].nota = 9;
+    salvar();
+    assert.deepEqual([tela.gravacoes, atual().nota], [0, 9]);
+    assert.match(erro.textContent, /^“Minha nota” mudou em outra aba\. Nada foi salvo\./);
   });
   await t.test("erro em Mais opções abre Mais opções", () => {
     const { no, campos, digitar, salvar } = abrirJanela(obra());
@@ -938,6 +1013,7 @@ test("CA-25 e CA-26: os editores antigos saíram, e o rodapé tem só cancelar e
   assert.ok(rodape.includes('id="erro-editar" role="alert"'), "O motivo de uma falha fica à vista, junto dos botões.");
   assert.equal(formulario.match(/type="submit"/g)?.length, 1, "Enter aciona o único botão de salvar.");
   assert.match(formulario, /class="form-colecao" novalidate/);
+  assert.match(formulario, /<label>Minhas anotações <textarea name="anotacoes" rows="4"><\/textarea><\/label>/, "Num campo de várias linhas, Enter pula linha em vez de salvar.");
   const nomes = [...formulario.matchAll(/ name="(\w+)"/g)].map(([, nome]) => nome);
   assert.deepEqual(nomes, Object.keys(runInContext("rotulosDaEdicao", app)), "Cada campo tem nome na tela, na mesma ordem.");
   assert.match(formulario, /name="tempo"(?![^>]*type="number")/, "Um campo numérico apagaria \"18-22\".");
