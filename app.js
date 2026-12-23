@@ -2107,19 +2107,44 @@ function capitulosDaColecao(manga) {
 }
 
 /**
- * Horas da obra inteira: o tempo da coleção na proporção entre os capítulos em uso e os da coleção.
+ * Parte da obra que os volumes em uso trazem. A edição americana pode estar atrás da japonesa, mas os capítulos e o
+ * tempo são da obra inteira; sem este desconto, cada volume americano levaria também os que ainda não saíram nos EUA.
+ * @param {Record<string, any>} manga @param {number | null} capitulos total em uso; nulo sem total exato
+ * @returns {number} entre 0 e 1; é 1 quando os volumes trazem a obra inteira ou são de uma divisão desconhecida
+ */
+function parteDaObra(manga, capitulos) {
+  const { completa, japoneses, americanos, livros, ultimoCapitulo, kitsuCapitulos } = manga.conferencia?.contagens ?? {};
+  const total = totalParaCalculo(manga, "volume");
+  const manual = !!manga.totaisParaCalculo?.volume;
+  const edicao = manual ? undefined : contagemEmVigor(manga, "volume")?.edicao;
+  const reunida = edicao ? edicao === "reunida" : total === livros;
+  const daObra = reunida ? japoneses * livros / americanos : japoneses;
+  // Um total que nenhuma fonte informa pode ser de livros maiores, que já trazem a obra inteira.
+  const divisaoConhecida = edicao || reunida || total === americanos || (!manual && completa === false);
+  if (!total || !divisaoConhecida || !(total < daObra)) return 1;
+  const parte = total / daObra;
+  // Mais perto do fim da edição que do último capítulo conhecido, o número já é só desses volumes.
+  const ultimo = ultimoCapitulo ?? kitsuCapitulos;
+  return capitulos && ultimo && capitulos * 2 <= ultimo * (1 + parte) ? 1 : parte;
+}
+
+/**
+ * Horas até o total em uso: o tempo da coleção na proporção entre os capítulos em uso e os da coleção e, na leitura por
+ * volume, só a parte da obra que esses volumes trazem.
  * Um `tempoMesmoEscopo` antigo diz que o tempo já cobre o total manual; nesse caso, não há proporção.
  * @param {Record<string, any>} manga @param {string} unidade a registrada no progresso
  * @returns {{minimo: number, maximo: number} | null} nulo sem tempo utilizável
  */
-function tempoDaObra(manga, unidade) {
+function tempoAteOTotal(manga, unidade) {
   const faixa = lerFaixaDeHoras(manga.tempo ?? "");
   if (!faixa?.maximo || faixa.minimo > faixa.maximo) return null;
   const totais = manga.totaisParaCalculo;
+  if (totais?.[unidade]?.tempoMesmoEscopo) return faixa;
   const naColecao = capitulosDaColecao(manga);
   const emUso = totalParaCalculo(manga, "capitulo");
-  if (!naColecao || !emUso || totais?.[unidade]?.tempoMesmoEscopo || totais?.capitulo?.tempoMesmoEscopo) return faixa;
-  return { minimo: faixa.minimo * emUso / naColecao, maximo: faixa.maximo * emUso / naColecao };
+  const parte = unidade === "volume" ? parteDaObra(manga, emUso) : 1;
+  const [vezes, sobre] = naColecao && emUso && !totais?.capitulo?.tempoMesmoEscopo ? [emUso, naColecao] : [1, 1];
+  return { minimo: faixa.minimo * vezes / sobre * parte, maximo: faixa.maximo * vezes / sobre * parte };
 }
 
 /** @param {Record<string, any>} manga @returns {string} vazio se o ritmo da coleção é plausível ou desconhecido */
@@ -2140,7 +2165,7 @@ function contarUnidades(quantidade, unidade) {
  * @typedef {object} DadosDeProgresso
  * @property {number | null} total total exato da unidade registrada
  * @property {number | null} faltam unidades restantes; nulo sem total exato ou com progresso acima dele
- * @property {{minimo: number, maximo: number} | null} faixa horas da obra inteira, se ainda houver o que ler
+ * @property {{minimo: number, maximo: number} | null} faixa horas até o total em uso, se ainda houver o que ler
  * @property {number | null} percentual
  * @property {string} registro
  * @property {string} restante
@@ -2184,7 +2209,7 @@ function dadosDeProgresso(manga) {
   else if (publicado) dados.restante = "Em dia com a publicação.";
   else dados.restante = "Você chegou ao total informado. A situação da publicação é desconhecida.";
 
-  const faixa = faltam > 0 ? tempoDaObra(manga, progresso.unidade) : null;
+  const faixa = faltam > 0 ? tempoAteOTotal(manga, progresso.unidade) : null;
   if (!faixa) return dados;
   dados.faixa = faixa;
   dados.tempo = faixaDeTempo(faixa.minimo * faltam / total * 60, faixa.maximo * faltam / total * 60)
@@ -2214,7 +2239,8 @@ function restanteDaLeitura(manga) {
   const outra = unidade === "capitulo" ? "volume" : "capitulo";
   const totalDaOutra = totalParaCalculo(manga, outra);
   if (totalDaOutra !== null) {
-    const equivalente = Math.round(faltam * totalDaOutra / total);
+    const parte = parteDaObra(manga, unidade === "capitulo" ? total : totalDaOutra);
+    const equivalente = Math.round(faltam * totalDaOutra / total * (unidade === "capitulo" ? 1 / parte : parte));
     textos.quantidades.push("≈ " + (equivalente ? contarUnidades(equivalente, outra) : "menos de " + contarUnidades(1, outra)));
   }
 

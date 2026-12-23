@@ -488,6 +488,77 @@ test("DEF-01 e DEF-02: com leitura por volume, a edição em uso não muda sozin
   });
 });
 
+test("capítulos e tempo da obra inteira não são divididos só pelos volumes americanos", async (t) => {
+  const { climber, vinland, onePiece, kingdom } = publicos;
+  /** @param {string} volumes @param {Dados} [campos] @returns {Dados} obra em andamento no volume 5 */
+  const noQuinto = (volumes, campos) => obra("5", { publicacao: "Ongoing", volumes, capitulos: "897", tempo: "150 h", ...campos });
+  /** @param {string} volumes @param {Dados} [campos] @returns {Dados} obra completa no volume 5 */
+  const completa = (volumes, campos) => noQuinto(volumes, { publicacao: "Complete", capitulos: "170", tempo: "15 h", ...campos });
+  /** @param {string} unidade @param {number} total @param {boolean} [tempoMesmoEscopo] @returns {Dados} */
+  const manual = (unidade, total, tempoMesmoEscopo = false) => ({ [unidade]: { total, tempoMesmoEscopo } });
+  /** @param {string} valor @returns {Dados} */
+  const noCapitulo = (valor) => ({ progresso: { unidade: "capitulo", valor } });
+  /** @param {Dados} manga @param {number | null} total @returns {Dados} depois da escolha da pessoa */
+  const escolher = (manga, total) => {
+    const escolhida = structuredClone(manga);
+    app.escolherTotal(escolhida, "volume", total);
+    return escolhida;
+  };
+  const kingdomInteira = ["Faltam 9 volumes publicados", "≈ 100 capítulos", "16 h 40 para ficar em dia (estimativa)", "1 h 51 por volume"];
+  /** @type {[string, Dados, string[]][]} nome, obra conferida e linhas do cartão */
+  const casos = [
+    ["14 volumes americanos de 81", conferir(noQuinto("14"), kingdom), kingdomInteira],
+    ["sem os capítulos na coleção", conferir(noQuinto("14", { capitulos: "" }), kingdom), kingdomInteira],
+    ["nenhum número de capítulos, só o tempo", conferir(noQuinto("", { capitulos: "", tempo: "20 h" }), fatos({ completa: false, japoneses: 20, americanos: 15 })),
+      ["Faltam 10 volumes publicados", "10 h para ficar em dia (estimativa)", "1 h por volume"]],
+    ["edição escolhida pela pessoa", escolher(conferir(noQuinto("10"), kingdom), 14), kingdomInteira],
+    ["coleção só com os capítulos e o tempo da edição americana", conferir(noQuinto("14", { capitulos: "150", tempo: "25 h" }), kingdom),
+      ["Faltam 9 volumes publicados", "≈ 100 capítulos", "16 h 37 para ficar em dia (estimativa)", "1 h 51 por volume"]],
+    ["contagem antiga, ainda a revisar", conferir(noQuinto("10", { capitulos: "110", tempo: "18 h" }), kingdom),
+      ["Faltam 5 volumes publicados", "≈ 55 capítulos", "9 h 04 para ficar em dia (estimativa)", "1 h 49 por volume"]],
+    ["quem registra por capítulo", conferir(noQuinto("110+", { capitulos: "1100+", tempo: "110 h", ...noCapitulo("500") }), onePiece),
+      ["Faltam 702 capítulos publicados", "≈ 68 volumes", "70 h 12 para ficar em dia (estimativa)", "6 min por capítulo"]],
+    ["livros 2 em 1 que não chegaram ao fim da obra", conferir(completa("7"), climber),
+      ["Faltam 2 volumes", "≈ 40 capítulos", "3 h 32 restantes (estimativa)", "1 h 46 por volume"]],
+    ["livros 2 em 1 com os capítulos só desses livros", conferir(completa("7", { capitulos: "140", tempo: "14 h" }), climber),
+      ["Faltam 2 volumes", "≈ 40 capítulos", "4 h restantes (estimativa)", "2 h por volume"]],
+    ["livros 2 em 1 que já trazem a obra inteira", conferir(completa("15", { capitulos: "220", tempo: "30 h" }), vinland),
+      ["Faltam 10 volumes", "≈ 147 capítulos", "20 h restantes (estimativa)", "2 h por volume"]],
+    ["edição americana mantida depois do fim da obra", conferir(conferir(noQuinto("14"), kingdom), { ...kingdom, completa: true, kitsuVolumes: 81 }), kingdomInteira],
+    ["o mesmo, com mais um volume lançado nos EUA", conferir(conferir(noQuinto("14"), kingdom), { ...kingdom, completa: true, americanos: 15, kitsuVolumes: 81 }), kingdomInteira],
+    ["obra completa contada pelo número da americana", conferir(completa("10", { capitulos: "200", tempo: "20 h" }), fatos({ japoneses: 20, americanos: 10, ultimoCapitulo: 200, kitsuVolumes: 20 })),
+      ["Faltam 5 volumes", "≈ 50 capítulos", "5 h restantes (estimativa)", "1 h por volume"]],
+    ["total manual igual ao da americana", conferir(noQuinto("81", { totaisParaCalculo: manual("volume", 14) }), kingdom), kingdomInteira],
+    ["total manual igual ao dos livros", conferir(completa("17", { totaisParaCalculo: manual("volume", 7) }), climber),
+      ["Faltam 2 volumes", "≈ 40 capítulos", "3 h 32 restantes (estimativa)", "1 h 46 por volume"]],
+    ["o tempo já confirmado para os 14 volumes não muda", conferir(noQuinto("81", { tempo: "25 h", totaisParaCalculo: manual("volume", 14, true) }), kingdom),
+      ["Faltam 9 volumes publicados", "≈ 100 capítulos", "16 h 04 para ficar em dia (estimativa)", "1 h 47 por volume"]],
+    ["o tempo já confirmado para todos os capítulos é o da obra inteira", conferir(noQuinto("14", { totaisParaCalculo: manual("capitulo", 890, true) }), kingdom),
+      ["Faltam 9 volumes publicados", "≈ 99 capítulos", "16 h 40 para ficar em dia (estimativa)", "1 h 51 por volume"]],
+    ["outro total manual pode ser de uma edição com outra divisão", conferir(noQuinto("14", { totaisParaCalculo: manual("volume", 20) }), kingdom),
+      ["Faltam 15 volumes publicados", "≈ 673 capítulos", "112 h 30 para ficar em dia (estimativa)", "7 h 30 por volume"]],
+    ["total manual só dos capítulos que saíram nos EUA", conferir(noQuinto("14", { totaisParaCalculo: manual("capitulo", 150) }), kingdom),
+      ["Faltam 9 volumes publicados", "≈ 96 capítulos", "16 h 08 para ficar em dia (estimativa)", "1 h 48 por volume"]],
+    ["o mesmo, sem os capítulos na coleção", conferir(noQuinto("14", { capitulos: "", tempo: "25 h", totaisParaCalculo: manual("capitulo", 150) }), kingdom),
+      ["Faltam 9 volumes publicados", "≈ 96 capítulos", "16 h 04 para ficar em dia (estimativa)", "1 h 47 por volume"]],
+    ["obra completa com outra divisão continua como estava", conferir(completa("12", { capitulos: "240", tempo: "24 h" }), fatos({ japoneses: 24, americanos: 20, ultimoCapitulo: 240, kitsuVolumes: 24 })),
+      ["Faltam 7 volumes", "≈ 140 capítulos", "14 h restantes (estimativa)", "2 h por volume"]],
+    ["quem lê a edição japonesa", conferir(noQuinto("81"), kingdom),
+      ["Faltam 76 volumes publicados", "≈ 842 capítulos", "140 h 44 para ficar em dia (estimativa)", "1 h 51 por volume"]],
+    ["fonte que deixou de informar os livros", conferir(conferir(completa("7"), climber), { ...climber, livros: null }),
+      ["Faltam 2 volumes", "≈ 49 capítulos", "4 h 17 restantes (estimativa)", "2 h 09 por volume"]],
+  ];
+  for (const [nome, manga, linhas] of casos) {
+    await t.test(nome, () => {
+      const antes = JSON.stringify(manga);
+      const { quantidades, tempos } = app.restanteDaLeitura(manga);
+      igual([...quantidades, ...tempos], linhas);
+      assert.equal(app.dadosDeProgresso(manga).tempo, tempos[0], "Os detalhes mostram o mesmo tempo.");
+      assert.equal(JSON.stringify(manga), antes, "A conta não pode alterar a obra.");
+    });
+  }
+});
+
 test("a escolha da pessoa vale até as fontes mudarem", async (t) => {
   const { chainsaw } = publicos;
   // A Kitsu parou na primeira parte da obra; a Wikipédia conta as duas.
