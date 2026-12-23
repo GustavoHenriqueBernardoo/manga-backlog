@@ -113,7 +113,9 @@ test("CA-27: cada campo muda só o que é dele", async (t) => {
     ["gênero", obra(), { generos: " Drama " }, { generos: "Drama" }],
     ["publicação", obra(), { publicacao: "Ongoing" }, { publicacao: "Ongoing" }],
     ["publicação sem informação", obra(), { publicacao: "" }, { publicacao: "" }],
-    ["volumes", obra(), { volumes: "30" }, { volumes: "30" }],
+    ["volumes, numa obra que ainda vai ser conferida", obra(), { volumes: "30" }, { volumes: "30", numerosDigitados: ["volume"] }],
+    ["volumes e capítulos juntos, antes da conferência", obra(), { volumes: "30", capitulos: "300" }, { volumes: "30", capitulos: "300", numerosDigitados: ["capitulo", "volume"] }],
+    ["volumes sem número exato, no lugar de um digitado antes", obra({ numerosDigitados: ["volume", "capitulo"] }), { volumes: "30+" }, { volumes: "30+", numerosDigitados: ["capitulo"] }],
     ["capítulos sem número exato", obra(), { capitulos: "120+" }, { capitulos: "120+" }],
     ["tempo", obra(), { tempo: "20" }, { tempo: "20 h" }],
     ["tempo apagado", obra(), { tempo: "" }, { tempo: "" }],
@@ -123,7 +125,7 @@ test("CA-27: cada campo muda só o que é dele", async (t) => {
     ["os dois totais manuais", obra(), { totalVolumes: "15", totalCapitulos: "150" }, { totaisParaCalculo: { volume: { total: 15, tempoMesmoEscopo: false }, capitulo: { total: 150, tempoMesmoEscopo: false } } }],
     ["vários de uma vez", obra(), { valor: "60", titulo: "Outro", tempo: "2,5" }, { progresso: { unidade: "capitulo", valor: "60" }, titulo: "Outro", tempo: "2,5 h" }],
     ["ponto de milhar, como o app escreve", obra(), { valor: "1.150", capitulos: "1.202", volumes: "~1.100+", totalCapitulos: "1.203" },
-      { progresso: { unidade: "capitulo", valor: "1150" }, capitulos: "1202", volumes: "~1100+", totaisParaCalculo: { capitulo: { total: 1203, tempoMesmoEscopo: false } } }],
+      { progresso: { unidade: "capitulo", valor: "1150" }, capitulos: "1202", volumes: "~1100+", numerosDigitados: ["capitulo"], totaisParaCalculo: { capitulo: { total: 1203, tempoMesmoEscopo: false } } }],
     ["ponto decimal continua decimal", obra(), { valor: "12.5" }, { progresso: { unidade: "capitulo", valor: "12.5" } }],
     ["milhar e decimal", obra(), { valor: "1.150,5" }, { progresso: { unidade: "capitulo", valor: "1150.5" } }],
   ];
@@ -216,11 +218,14 @@ test("CA-29: o número digitado vale nas contas, e a marca nunca sobra do númer
     ["em branco: continuam as fontes", conferida(obra()), { capitulos: "" }, "capitulo", [116, "conferido", "", false]],
     ["menor que o progresso: não serve de total", conferida(porVolume("10")), { volumes: "8" }, "volume", [27, "conferido", "americana", false]],
     ["as fontes não têm o número: vale o meu, sem marca de conferido", conferida(obra(), semFontes), { volumes: "30" }, "volume", [30, "não conferido", "", false]],
+    ["DEF-20: a única fonte diz outro número", conferida(obra({ capitulos: "" }), { ...semFontes, kitsuCapitulos: 50 }), { capitulos: "100" }, "capitulo", [100, "conferido", "", true]],
+    ["DEF-20: a única fonte diz o mesmo número", conferida(obra({ volumes: "" }), { ...semFontes, kitsuVolumes: 30 }), { volumes: "30" }, "volume", [30, "não conferido", "", false]],
     ["número da edição japonesa, lendo a americana", conferida(porVolume("100", { volumes: "110+" }), aberta), { volumes: "116" }, "volume", [116, "conferido", "japonesa", false]],
     ["número da edição americana, lendo a japonesa", conferida(porVolume("20", { volumes: "116" }), aberta), { volumes: "113" }, "volume", [113, "conferido", "americana", false]],
     ["as fontes discordam entre si: vale o meu, com a edição dele", conferida(porVolume("5", { volumes: "" }), { ...completa, kitsuVolumes: 11 }), { volumes: "27" }, "volume", [27, "conferido", "americana", false]],
     ["número que veio da Kitsu e a pessoa corrigiu", conferida(obra({ volumes: "11", fonteCadastro: { provedor: "Kitsu" } }), { ...completa, kitsuVolumes: 11 }), { volumes: "27" }, "volume", [27, "conferido", "americana", true]],
     ["número da edição americana, que as fontes não confirmam", conferida(porVolume("5"), { ...completa, americanos: 20, kitsuVolumes: 15 }), { volumes: "20" }, "volume", [20, "conferido", "americana", true]],
+    ["último volume americano, numa edição que reúne volumes: não é o total dela", conferida(porVolume("5"), { ...completa, japoneses: 17, americanos: 14, livros: 7, kitsuVolumes: 17 }), { volumes: "14" }, "volume", [14, "conferido", "", true]],
     ["sem conferência, só o número", obra(), { volumes: "30" }, "volume", [30, "", "", false]],
     ["com total manual, ele continua valendo", conferida(obra({ totaisParaCalculo: { volume: { total: 15, tempoMesmoEscopo: false } } })), { volumes: "30" }, "volume", [15, "", "", true]],
   ];
@@ -266,14 +271,86 @@ test("CA-29: em milhares de combinações, a decisão é a de um número novo ou
     if (texto === manga[campo]) continue;
     const { obra: nova } = editar(manga, { [campo]: texto });
     const caso = JSON.stringify({ antes: manga, digitado: { [campo]: texto }, depois: nova.conferencia[campo] });
-    const doZero = conferida({ ...nova, conferencia: undefined }, contagens).conferencia[campo];
-    const meu = app.inteiroPositivo(texto);
-    const lido = app.lidoNaUnidade(nova, unidade);
-    if (nova.conferencia[campo].escolhido) assert.ok(meu !== null && meu >= lido && (doZero.total !== null || doZero.marca === "a revisar"), `Escolha que a pessoa não fez: ${caso}`);
-    else assert.deepEqual(nova.conferencia[campo], doZero, `Sobrou algo do número anterior: ${caso}`);
-    if (meu !== null && meu >= lido) assert.equal(app.totalParaCalculo(nova, unidade), meu, `O número digitado não vale: ${caso}`);
     assert.equal(app.conferenciaValida(nova.conferencia), true, caso);
+    assert.equal(nova.numerosDigitados, undefined, `Já conferida, a obra não espera nada: ${caso}`);
+    const meu = app.inteiroPositivo(texto);
+    const { marca, escolhido = false } = nova.conferencia[campo];
+    if (meu === null || meu < app.lidoNaUnidade(nova, unidade)) {
+      const doZero = conferida({ ...nova, conferencia: undefined }, contagens).conferencia[campo];
+      assert.deepEqual(nova.conferencia[campo], doZero, `Sem um total digitado, decidem só as fontes: ${caso}`);
+      continue;
+    }
+    // O que as fontes dizem, sem passar pela decisão do app: igual ou, nos capítulos, até 10% de diferença.
+    const dasFontes = (unidade === "volume" ? ["japoneses", "americanos", "livros", "kitsuVolumes"] : ["ultimoCapitulo", "kitsuCapitulos"]).map((nome) => contagens[nome]).filter((numero) => numero !== null);
+    const confirmam = dasFontes.some((numero) => numero === meu || (unidade === "capitulo" && Math.abs(numero - meu) <= numero * 0.1));
+    assert.equal(app.totalParaCalculo(nova, unidade), meu, `O número digitado não vale: ${caso}`);
+    assert.notEqual(marca, "a revisar", `O app perguntou o que a pessoa acabou de responder: ${caso}`);
+    if (!confirmam && dasFontes.length) assert.equal(escolhido, true, `As fontes dizem outro número, e a escolha não foi registrada: ${caso}`);
+    if (!dasFontes.length) assert.deepEqual([marca, escolhido], ["não conferido", false], `Ninguém confirmou o número: ${caso}`);
+    if (marca === "conferido") assert.ok(confirmam || escolhido, `Conferido sem fonte nem escolha: ${caso}`);
+
+    // DEF-18: digitar antes da conferência, ou junto com o título, dá no mesmo que digitar depois dela.
+    const semConferencia = gravar({ ...manga, conferencia: undefined });
+    const esperado = { ...nova.conferencia[campo] };
+    for (const [nome, editada] of [["antes da conferência", editar(semConferencia, { [campo]: texto })], ["junto com o título", editar(manga, { [campo]: texto, titulo: "Outro" })]]) {
+      assert.deepEqual(conferida(editada.obra, contagens).conferencia[campo], esperado, `${nome}: ${caso}`);
+    }
   }
+});
+
+test("DEF-18: o número da pessoa continua valendo quando a obra é conferida depois", async (t) => {
+  /** Conferência que chega depois, gravada como o app grava. @param {Dados} manga @param {Dados} [contagens] @returns {Dados} */
+  const receber = (manga, contagens = completa) => {
+    const naPagina = carregarApp();
+    let salva = gravar({ versao: 2, arquivo: "", mangas: [manga] });
+    Object.assign(naPagina, { lerColecaoSalva: () => gravar(salva), gravarColecao: (/** @type {Dados} */ colecao) => { salva = gravar(app.validarColecao(colecao)); } });
+    naPagina.gravarConferencias([{ id: "a", titulo: manga.titulo }], new Map([["a", contagens]]), "2026-12-24T00:00:00.000Z");
+    return salva.mangas[0];
+  };
+  const minha = [30, "conferido", "", true];
+  await t.test("título e volumes corrigidos juntos", () => {
+    const { obra: editada } = editar(conferida(obra()), { titulo: "Outro", volumes: "30" });
+    assert.deepEqual(editada.numerosDigitados, ["volume"]);
+    const depois = receber(editada);
+    assert.deepEqual([emUso(depois, "volume"), emUso(depois, "capitulo")], [minha, [116, "conferido", "", false]]);
+    assert.equal("numerosDigitados" in depois, false, "A decisão passou para a conferência.");
+  });
+  await t.test("obra que nunca foi conferida", () => {
+    assert.deepEqual(emUso(receber(editar(obra(), { volumes: "30" }).obra), "volume"), minha);
+  });
+  await t.test("escolha feita antes, e depois só o título muda", () => {
+    const comEscolha = editar(conferida(obra()), { volumes: "30" }).obra;
+    const { obra: editada } = editar(comEscolha, { titulo: "Outro" });
+    assert.deepEqual(emUso(receber(editada), "volume"), minha);
+    assert.deepEqual(emUso(receber(editar(editada, { titulo: "Mais um" }).obra), "volume"), minha, "Dois títulos antes da conferência também.");
+  });
+  await t.test("a escolha de um número das fontes sai com o título antigo", () => {
+    const manga = conferida(obra({ volumes: "25" }), { ...completa, kitsuVolumes: 26 });
+    app.escolherTotal(manga, "volume", 26);
+    const { obra: editada } = editar(manga, { titulo: "Outro" });
+    assert.equal(editada.numerosDigitados, undefined);
+    assert.deepEqual(emUso(receber(editada), "volume"), [27, "conferido", "americana", false]);
+  });
+  await t.test("o número da planilha, que a pessoa não digitou, segue a regra de sempre", () => {
+    assert.deepEqual(emUso(receber(editar(obra({ volumes: "25" }), { generos: "Drama" }).obra), "volume"), [27, "conferido", "americana", false]);
+  });
+  await t.test("se a leitura passar do número antes da conferência, ele deixa de servir", () => {
+    const { obra: editada } = editar(obra({ progresso: { unidade: "volume", valor: "10" } }), { volumes: "12" });
+    editada.progresso.valor = "13";
+    const depois = receber(editada);
+    assert.deepEqual([emUso(depois, "volume"), "numerosDigitados" in depois], [[27, "conferido", "americana", false], false]);
+  });
+  await t.test("uma obra conferida por uma versão anterior, que não conhece o campo, volta para a fila", () => {
+    const manga = { ...conferida(obra({ volumes: "30" })), numerosDigitados: ["volume"] };
+    const logoDepois = Date.parse(consultadaEm) + 1000;
+    assert.deepEqual([app.precisaConferir(manga, logoDepois), app.precisaConferir(gravar({ ...manga, numerosDigitados: undefined }), logoDepois)], [true, false]);
+    assert.deepEqual(emUso(receber(manga), "volume"), minha);
+  });
+  await t.test("a coleção aceita o campo e recusa um valor estragado", () => {
+    const validar = (/** @type {any} */ numerosDigitados) => app.validarColecao({ versao: 2, arquivo: "", mangas: [obra({ numerosDigitados })] });
+    validar(["volume", "capitulo"]);
+    for (const estragado of ["volume", ["paginas"], null, {}]) assert.throws(() => validar(estragado), /números digitados inválidos/);
+  });
 });
 
 test("CA-29: o que falta acompanha os números e o tempo novos", () => {
@@ -383,9 +460,14 @@ test("CA-27: uma mudança feita em outra aba não é apagada", async (t) => {
   }
 });
 
-/** Edita, salva e deixa o botão "Desfazer" do próprio app pronto para usar. @param {Dados} manga @param {Record<string, string>} digitado */
+/**
+ * Edita, salva e deixa o botão "Desfazer" do próprio app pronto para usar. O botão recebe o objeto que a tela continua usando,
+ * que muda quando chega uma conferência, uma escolha ou uma capa.
+ * @param {Dados} manga @param {Record<string, string>} digitado
+ */
 function editarESalvar(manga, digitado) {
   const { obra: editada } = editar(manga, digitado);
+  const naTela = gravar(editada);
   const tela = { salva: { versao: 2, arquivo: "", mangas: [gravar(editada)] }, aviso: "" };
   const naPagina = carregarApp({
     detalhesObra: { contains: () => false, querySelector: () => ({ append() {}, set textContent(/** @type {string} */ texto) { tela.aviso = texto; } }) }, mensagemLeitura: {},
@@ -395,8 +477,22 @@ function editarESalvar(manga, digitado) {
     mostrarMudanca: (/** @type {Dados} */ _obra, /** @type {boolean} */ _onde, /** @type {string} */ aviso) => { tela.aviso = aviso; },
     criarBotaoDePasso: (/** @type {string} */ passo, /** @type {string} */ _texto, /** @type {Function} */ acao) => ({ acao, dataset: { passo }, closest: () => null, focus() {} }),
   });
-  const botao = naPagina.criarDesfazerEdicao(gravar(editada), gravar(manga));
-  return { tela, atual: () => tela.salva.mangas[0], editada, desfazer: () => botao.acao({ currentTarget: botao }) };
+  const botao = naPagina.criarDesfazerEdicao(naTela, gravar(manga));
+  const atual = () => tela.salva.mangas[0];
+  return {
+    tela, atual, editada, desfazer: () => botao.acao({ currentTarget: botao }),
+    /** Muda a obra salva e a da tela, como fazem a conferência, a escolha de um total e a busca de capas. @param {(obra: Dados) => void} mudar */
+    chegar(mudar) {
+      mudar(atual());
+      mudar(naTela);
+    },
+    /** @param {Dados} contagens que chegam depois da edição */
+    conferir(contagens) {
+      const conferencia = gravar(app.conferirObra(atual(), contagens, "2026-12-24T00:00:00.000Z"));
+      this.chegar((destino) => { destino.conferencia = conferencia; });
+      delete atual().numerosDigitados;
+    },
+  };
 }
 
 test("CA-31: Desfazer devolve a obra exatamente como estava", async (t) => {
@@ -435,36 +531,65 @@ test("CA-31: Desfazer devolve a obra exatamente como estava", async (t) => {
     assert.deepEqual([atual(), tela.aviso], [antes, "A obra mudou depois desta edição. Nada foi desfeito."]);
   });
   const nova = "2026-12-24T00:00:00.000Z";
+  const maior = { ...completa, japoneses: 28, americanos: 28, kitsuVolumes: 28 };
   await t.test("uma conferência que chegou depois é mantida, com a decisão refeita", () => {
-    const { atual, desfazer } = editarESalvar(conferida(obra({ volumes: "25" })), { volumes: "30" });
-    atual().conferencia = gravar(app.conferirObra(atual(), { ...completa, japoneses: 28, americanos: 28, kitsuVolumes: 28 }, nova));
-    desfazer();
-    assert.equal(atual().volumes, "25");
-    assert.equal(atual().conferencia.consultadaEm, nova);
-    assert.deepEqual(emUso(atual(), "volume"), [28, "conferido", "americana", false], "O número que voltou não é escolha da pessoa.");
+    const edicao = editarESalvar(conferida(obra({ volumes: "25" })), { volumes: "30" });
+    edicao.conferir(maior);
+    edicao.desfazer();
+    assert.deepEqual([edicao.atual().volumes, edicao.atual().conferencia.consultadaEm], ["25", nova]);
+    assert.deepEqual(emUso(edicao.atual(), "volume"), [28, "conferido", "americana", false], "O número que voltou não é escolha da pessoa.");
+  });
+  await t.test("se o número que volta já era escolha da pessoa, continua sendo", () => {
+    const edicao = editarESalvar(editar(conferida(obra()), { volumes: "24" }).obra, { volumes: "30" });
+    edicao.conferir(maior);
+    edicao.desfazer();
+    assert.deepEqual([edicao.atual().volumes, ...emUso(edicao.atual(), "volume")], ["24", 24, "conferido", "", true]);
   });
   await t.test("também quando a obra não tinha conferência", () => {
-    const { atual, desfazer } = editarESalvar(obra({ volumes: "25" }), { volumes: "30" });
-    atual().conferencia = gravar(app.conferirObra(atual(), completa, nova));
-    desfazer();
-    assert.deepEqual([atual().volumes, ...emUso(atual(), "volume")], ["25", 27, "conferido", "americana", false]);
+    const edicao = editarESalvar(obra({ volumes: "25" }), { volumes: "30" });
+    edicao.conferir(completa);
+    edicao.desfazer();
+    assert.deepEqual([edicao.atual().volumes, edicao.tela.aviso, ...emUso(edicao.atual(), "volume")], ["25", "Alterações desfeitas.", 27, "conferido", "americana", false]);
+  });
+  await t.test("DEF-19: desfazer outro campo não leva a conferência que chegou na mesma aba", () => {
+    const edicao = editarESalvar(obra(), { generos: "Drama" });
+    edicao.conferir(completa);
+    edicao.desfazer();
+    assert.deepEqual([edicao.atual().generos, edicao.atual().conferencia?.consultadaEm], ["Aventura", nova]);
+  });
+  await t.test("DEF-19: nem a escolha feita na mesma aba", () => {
+    const edicao = editarESalvar(conferida(obra({ volumes: "" }), { ...completa, kitsuVolumes: 26 }), { generos: "Drama" });
+    edicao.chegar((destino) => app.escolherTotal(destino, "volume", 26));
+    edicao.desfazer();
+    assert.deepEqual([edicao.atual().generos, ...emUso(edicao.atual(), "volume")], ["Aventura", 26, "conferido", "", true]);
+  });
+  await t.test("DEF-19: nem a capa que chegou na mesma aba; se a edição também mudou a capa, recusa", () => {
+    const capa = "https://media.kitsu.app/manga/2/capa.jpeg";
+    const outra = editarESalvar(gravar(obra({ capa: undefined })), { generos: "Drama" });
+    outra.chegar((destino) => { destino.capa = capa; });
+    outra.desfazer();
+    assert.deepEqual([outra.atual().generos, outra.atual().capa], ["Aventura", capa]);
+    const comCapa = editarESalvar(gravar(obra({ titulo: "Death Note", capa: undefined })), { titulo: "Outro" });
+    comCapa.chegar((destino) => { destino.capa = capa; });
+    comCapa.desfazer();
+    assert.deepEqual([comCapa.atual().titulo, comCapa.atual().capa, comCapa.tela.aviso], ["Outro", capa, "A obra mudou depois desta edição. Nada foi desfeito."]);
   });
   await t.test("a conferência do título novo sai com ele", () => {
     const manga = conferida(obra());
-    const { atual, desfazer } = editarESalvar(manga, { titulo: "Outro" });
-    atual().conferencia = gravar(app.conferirObra(atual(), { ...completa, japoneses: 3, kitsuVolumes: 3 }, nova));
-    desfazer();
-    assert.deepEqual(atual(), manga);
-    const semConferencia = editarESalvar(obra(), { titulo: "Outro" });
-    semConferencia.atual().conferencia = gravar(app.conferirObra(semConferencia.atual(), completa, nova));
+    const edicao = editarESalvar(manga, { titulo: "Outro" });
+    edicao.conferir({ ...completa, japoneses: 3, kitsuVolumes: 3 });
+    edicao.desfazer();
+    assert.deepEqual(edicao.atual(), manga);
+    const semConferencia = editarESalvar(obra(), { titulo: "Outro", volumes: "30" });
+    semConferencia.conferir(completa);
     semConferencia.desfazer();
     assert.deepEqual(semConferencia.atual(), gravar(obra()), "A obra volta para a fila com o título antigo.");
   });
 });
 
-test("CA-33: uma edição não cria campos novos, e coleções das versões 1 e 2 podem ser editadas", () => {
+test("CA-33: uma edição só cria um campo novo, opcional, e coleções das versões 1 e 2 podem ser editadas", () => {
   const conhecidos = ["id", "titulo", "generos", "situacao", "publicacao", "volumes", "capitulos", "tempo", "inicio", "conclusao", "progresso", "capa", "edicaoCapa",
-    "situacaoPessoal", "inicioPessoal", "conclusaoPessoal", "totaisParaCalculo", "conferencia"];
+    "situacaoPessoal", "inicioPessoal", "conclusaoPessoal", "totaisParaCalculo", "conferencia", "numerosDigitados"];
   const { id, ...semId } = obra({ titulo: "Death Note", capa: undefined });
   const versao1 = { versao: 1, arquivo: "ficticia.xlsx", mangas: [gravar(semId)] };
   const [daVersao1] = app.adicionarIdentificadores(app.lerBackup(JSON.stringify({ formato: "manga-backlog:backup", versao: 1, colecao: versao1 }))).mangas;

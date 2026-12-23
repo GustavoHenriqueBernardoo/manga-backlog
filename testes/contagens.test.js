@@ -1106,6 +1106,25 @@ test("CA-28: a obra que mudou de título é conferida de novo, mesmo recusada an
   assert.equal(conferidor.ligada(), false);
 });
 
+test("DEF-21: título corrigido enquanto a fonte recusava o antigo continua na fila", async () => {
+  const mangas = [obra(undefined, { id: "a", titulo: "Errado" }), obra(undefined, { id: "b", titulo: "Recusado" })];
+  /** @type {any} */
+  let simulado = null;
+  simulado = simularConferidor({
+    mangas, autorizada: true, kitsu: { Errado: { status: 400 }, Recusado: { status: 400 }, Certo: { canonicalTitle: "Certo", volumeCount: 4 } },
+    aoPedir: (numero) => {
+      if (numero !== 1) return;
+      simulado.trocarColecao([{ ...mangas[0], titulo: "Certo" }, mangas[1]]);
+      simulado.conferidor.refazer("a");
+    },
+  });
+  simulado.conferidor.continuar();
+  await simulado.terminar();
+  assert.equal(simulado.salvas()[0].conferencia?.contagens.kitsuVolumes, 4, "Na mesma rodada, com o título novo.");
+  assert.equal(simulado.salvas()[1].conferencia, undefined);
+  assert.deepEqual(simulado.enviados("kitsu.app"), ["Errado", "Recusado", "Certo"], "O que foi mesmo recusado não é repetido.");
+});
+
 /** @param {number} quantidade @returns {Dados[]} obras com o título igual ao identificador */
 const obrasDeEnsaio = (quantidade) => Array.from({ length: quantidade }, (_, i) => obra(undefined, { id: `Obra ${i + 1}`, titulo: `Obra ${i + 1}` }));
 

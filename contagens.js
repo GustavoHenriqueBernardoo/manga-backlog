@@ -42,6 +42,7 @@
  * @property {{provedor?: string}} [fonteCadastro]
  * @property {Record<string, {total: number}>} [totaisParaCalculo]
  * @property {Conferencia} [conferencia]
+ * @property {Unidade[]} [numerosDigitados] números que a pessoa escreveu em Editar e que esperam a próxima conferência
  */
 
 /** @typedef {{titulo: string, texto: string}} PaginaDaWiki */
@@ -478,9 +479,33 @@ function conferirObra(obra, contagens, consultadaEm) {
     const escolhaVale = antes && emVigor?.escolhido && (emVigor.total ?? meu ?? 0) >= lido
       && numerosDaPergunta(antes, unidade) === numerosDaPergunta(contagens, unidade);
     if (escolhaVale) return emVigor;
-    return unidade === "volume" ? decidirVolumes(obra, contagens) : decidirCapitulos(obra, contagens);
+    const decidido = unidade === "volume" ? decidirVolumes(obra, contagens) : decidirCapitulos(obra, contagens);
+    return obra.numerosDigitados?.includes(unidade) ? preferirNumeroDaPessoa(obra, unidade, contagens, decidido) : decidido;
   };
   return { consultadaEm, contagens, volumes: decidir("volume"), capitulos: decidir("capitulo") };
+}
+
+/**
+ * O número que a pessoa escreveu na coleção vale nas contas. Quando as fontes não o confirmam, ele conta como escolha dela.
+ * Um texto sem número exato, como "419+", ou menor que o progresso não serve de total; aí a decisão fica com as fontes.
+ * @param {ObraConferida} obra @param {Unidade} unidade @param {Contagens} contagens
+ * @param {Resultado} decidido só pelas fontes @returns {Resultado}
+ */
+function preferirNumeroDaPessoa(obra, unidade, contagens, decidido) {
+  const meu = inteiroPositivo(obra[campoDaUnidade(unidade)]);
+  if (meu === null || meu < lidoNaUnidade(obra, unidade)) return decidido;
+  const semOutroNumero = numerosDasContagens(contagens, unidade).every(({ total }) => total === meu);
+  if (decidido.total === null && (decidido.marca === "conferido" || (decidido.marca === "não conferido" && semOutroNumero))) return decidido;
+  const edicao = unidade === "volume" ? edicaoDoNumero(contagens, meu) : undefined;
+  // Total nulo mantém o número da coleção, que é este.
+  return { marca: "conferido", total: null, ...(edicao && { edicao }), escolhido: true };
+}
+
+/** @param {Contagens} contagens @param {number | null} total em volumes @returns {Edicao | undefined} edição que tem exatamente esse total */
+function edicaoDoNumero({ japoneses, americanos, livros }, total) {
+  if (total === null) return undefined;
+  if (total === americanos && livros === null) return "americana";
+  return total === japoneses ? "japonesa" : undefined;
 }
 
 /** @param {ObraConferida} obra @param {Unidade} unidade @returns {Marca | ""} vazia sem conferência ou com outro total definido pela pessoa */
@@ -493,8 +518,11 @@ function marcaDaContagem(obra, unidade) {
 
 /** @param {ObraConferida} obra @param {Unidade} unidade @returns {{total: number, origem: string}[]} para a pessoa comparar */
 function numerosDasFontes(obra, unidade) {
-  if (!obra.conferencia) return [];
-  const { completa, japoneses, americanos, livros, kitsuVolumes, ultimoCapitulo, kitsuCapitulos } = obra.conferencia.contagens;
+  return obra.conferencia ? numerosDasContagens(obra.conferencia.contagens, unidade) : [];
+}
+
+/** @param {Contagens} contagens @param {Unidade} unidade @returns {{total: number, origem: string}[]} */
+function numerosDasContagens({ completa, japoneses, americanos, livros, kitsuVolumes, ultimoCapitulo, kitsuCapitulos }, unidade) {
   /** @type {[string, number | null][]} */
   const numeros = unidade === "volume"
     ? [["Wikipédia, edição americana", completa || livros ? null : americanos], ["Wikipédia, edição japonesa", japoneses], ["Kitsu", kitsuVolumes]]
@@ -521,43 +549,49 @@ function opcoesDeTotal(obra, unidade) {
 function escolherTotal(obra, unidade, total) {
   if (!obra.conferencia) throw new Error("A coleção mudou em outra aba. Reabra a página antes de escolher.");
   const campo = campoDaUnidade(unidade);
-  const { japoneses, americanos, livros } = obra.conferencia.contagens;
   const anterior = obra.conferencia[campo];
-  /** @type {Edicao | undefined} */
-  let edicao;
-  if (total === anterior.total) edicao = anterior.edicao;
-  else if (unidade === "volume" && total !== null && total === americanos && livros === null) edicao = "americana";
-  else if (unidade === "volume" && total !== null && total === japoneses) edicao = "japonesa";
+  const edicao = total === anterior.total ? anterior.edicao : unidade === "volume" ? edicaoDoNumero(obra.conferencia.contagens, total) : undefined;
   obra.conferencia = { ...obra.conferencia, [campo]: { marca: "conferido", total, ...(edicao && { edicao }), escolhido: true } };
 }
 
 /**
  * Decide de novo uma unidade com as contagens já consultadas, depois que o número da coleção mudou. A escolha e a edição
  * anteriores ficam de fora, porque eram do outro número. Sem conferência, não faz nada.
- * @param {ObraConferida} obra @param {Unidade} unidade
+ * @param {ObraConferida} obra @param {Unidade} unidade @param {boolean} daPessoa se o número novo é decisão dela
  */
-function decidirDeNovo(obra, unidade) {
+function decidirDeNovo(obra, unidade, daPessoa) {
   if (!obra.conferencia) return;
   const { contagens, consultadaEm } = obra.conferencia;
   const campo = campoDaUnidade(unidade);
-  obra.conferencia = { ...obra.conferencia, [campo]: conferirObra({ ...obra, conferencia: undefined }, contagens, consultadaEm)[campo] };
+  const doZero = { ...obra, conferencia: undefined, numerosDigitados: daPessoa ? [unidade] : [] };
+  obra.conferencia = { ...obra.conferencia, [campo]: conferirObra(doZero, contagens, consultadaEm)[campo] };
 }
 
 /**
- * Faz valer o número que a pessoa acabou de escrever na coleção. Quando as fontes não o confirmam, ele conta como escolha dela.
- * Um texto sem número exato, como "419+", ou menor que o progresso não serve de total; aí a decisão fica com as fontes.
+ * Faz valer o número que a pessoa acabou de escrever na coleção. Sem conferência, a obra guarda que ele é dela até a próxima.
  * @param {ObraConferida} obra já com o número novo @param {Unidade} unidade
  */
 function valerNumeroDigitado(obra, unidade) {
-  decidirDeNovo(obra, unidade);
-  const campo = campoDaUnidade(unidade);
-  const meu = inteiroPositivo(obra[campo]);
-  if (!obra.conferencia || meu === null || meu < lidoNaUnidade(obra, unidade)) return;
-  const { total, marca } = obra.conferencia[campo];
-  if (total === null && marca !== "a revisar") return;
-  escolherTotal(obra, unidade, meu);
-  // Total nulo mantém o número da coleção, que agora é este.
-  obra.conferencia[campo].total = null;
+  const exato = inteiroPositivo(obra[campoDaUnidade(unidade)]) !== null;
+  decidirDeNovo(obra, unidade, exato);
+  const outros = (obra.numerosDigitados ?? []).filter((outra) => outra !== unidade);
+  guardarNumerosDigitados(obra, exato && !obra.conferencia ? [...outros, unidade] : outros);
+}
+
+/** @param {ObraConferida} obra @param {Unidade[]} unidades vazia retira o campo */
+function guardarNumerosDigitados(obra, unidades) {
+  if (unidades.length) obra.numerosDigitados = unidades;
+  else delete obra.numerosDigitados;
+}
+
+/** @param {ObraConferida} obra @returns {Unidade[]} unidades em que o número da coleção vale por decisão da pessoa */
+function numerosDaPessoa(obra) {
+  /** @type {Unidade[]} */
+  const unidades = ["volume", "capitulo"];
+  return unidades.filter((unidade) => {
+    const { escolhido, total } = obra.conferencia?.[campoDaUnidade(unidade)] ?? {};
+    return obra.numerosDigitados?.includes(unidade) || (escolhido && total === null);
+  });
 }
 
 /** @param {Contagens} contagens @returns {number} capítulos que a Kitsu conta além do último numerado */
@@ -567,8 +601,9 @@ function capitulosExtras({ ultimoCapitulo, kitsuCapitulos }) {
 }
 
 /** @param {ObraConferida} obra @param {number} agora em ms @returns {boolean} obra sem conferência ou com dados de 30 dias que ainda podem mudar */
-function precisaConferir({ conferencia, progresso }, agora) {
-  if (!conferencia) return true;
+function precisaConferir({ conferencia, progresso, numerosDigitados }, agora) {
+  // Uma versão anterior do app pode ter conferido a obra sem conhecer os números digitados.
+  if (!conferencia || numerosDigitados?.length) return true;
   const { completa, japoneses, americanos, ultimoCapitulo } = conferencia.contagens;
   // Quem passou do último número conhecido já leu um lançamento posterior à consulta; basta esperar um dia.
   const ultimo = progresso?.unidade === "volume" ? japoneses : ultimoCapitulo;

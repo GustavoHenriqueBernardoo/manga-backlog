@@ -266,6 +266,10 @@ function validarColecao(colecao) {
     if (Object.hasOwn(manga, "conferencia") && !conferenciaValida(manga.conferencia)) {
       throw falha("conferência de volumes e capítulos inválida.");
     }
+    if (Object.hasOwn(manga, "numerosDigitados") && !(Array.isArray(manga.numerosDigitados)
+      && manga.numerosDigitados.every((unidade) => unidadesProgresso.includes(unidade)))) {
+      throw falha("números digitados inválidos.");
+    }
     if (Object.hasOwn(manga, "capa") && !urlCapaPublicada(manga.capa)) {
       throw falha("endereço de capa inválido.");
     }
@@ -1217,7 +1221,8 @@ function configurarSeletorDeCapa() {
 }
 
 /**
- * Grava os resultados de um lote. Relê a coleção, que pode ter mudado durante a consulta, e só altera `conferencia`.
+ * Grava os resultados de um lote. Relê a coleção, que pode ter mudado durante a consulta, e só altera `conferencia`, que passa a
+ * guardar também a decisão sobre os números digitados.
  * @param {{id: string, titulo: string}[]} consultadas @param {Map<string, Record<string, any>>} contagens
  * @param {string} consultadaEm @returns {Record<string, any>[]} obras gravadas; as removidas nesse meio-tempo ficam de fora
  */
@@ -1227,7 +1232,10 @@ function gravarConferencias(consultadas, contagens, consultadaEm) {
   const obras = consultadas.flatMap(({ id, titulo }) => contagens.has(id)
     ? colecao.mangas.filter((manga) => manga.id === id && manga.titulo === titulo) : []);
   if (!obras.length) return [];
-  for (const obra of obras) obra.conferencia = conferirObra(obra, contagens.get(obra.id), consultadaEm);
+  for (const obra of obras) {
+    obra.conferencia = conferirObra(obra, contagens.get(obra.id), consultadaEm);
+    guardarNumerosDigitados(obra, []);
+  }
   colecaoSalva = gravarColecao(colecao);
   return obras;
 }
@@ -1348,7 +1356,9 @@ function configurarConferencia() {
         return;
       }
       const consultadaEm = new Date().toISOString();
-      for (const { id } of parte) if (!contagens.has(id)) recusadas.add(id);
+      // Se o título foi corrigido durante a consulta, o recusado foi o antigo; a obra continua na fila.
+      const titulosSalvos = new Map((lerColecaoSalva()?.mangas ?? []).map((manga) => [manga.id, manga.titulo]));
+      for (const { id, titulo } of parte) if (!contagens.has(id) && titulosSalvos.get(id) === titulo) recusadas.add(id);
       // A importação e a restauração conferem se a coleção salva mudou; a gravação espera a pessoa terminar.
       while (!podeGerenciarColecao() || dialogoBackup.open) await pausar(500, sinal);
       const gravadas = gravarConferencias(parte, contagens, consultadaEm);
@@ -1967,18 +1977,21 @@ function criarDesfazer(obra, antes) {
  * @returns {HTMLButtonElement}
  */
 function criarDesfazerEdicao(obra, antes) {
+  // A tela usa este mesmo objeto e o altera quando chega uma conferência, uma escolha ou uma capa; a comparação precisa do que foi gravado.
+  const depois = structuredClone(obra);
   const igual = (a, b, campo) => JSON.stringify(a[campo]) === JSON.stringify(b[campo]);
-  const mudados = [...camposDaLeitura, ...camposDaObra].filter((campo) => !igual(obra, antes, campo));
+  const mudados = [...camposDaLeitura, ...camposDaObra].filter((campo) => !igual(depois, antes, campo));
   return criarBotaoDePasso("desfazer", "Desfazer", (evento) => registrarPasso(obra, evento, (atual) => {
-    if (!mudados.every((campo) => igual(atual, obra, campo))) throw new Error("A obra mudou depois desta edição. Nada foi desfeito.");
+    if (!mudados.every((campo) => igual(atual, depois, campo))) throw new Error("A obra mudou depois desta edição. Nada foi desfeito.");
     // A conferência que chegou depois continua valendo, menos se for do título que está saindo.
-    const voltaConferencia = mudados.includes("titulo") || igual(atual, obra, "conferencia");
-    for (const campo of voltaConferencia ? [...mudados, "conferencia"] : mudados) {
+    const voltaConferencia = mudados.includes("titulo") || igual(atual, depois, "conferencia");
+    for (const campo of voltaConferencia ? [...mudados, "conferencia", "numerosDigitados"] : mudados) {
       if (Object.hasOwn(antes, campo)) atual[campo] = antes[campo];
       else delete atual[campo];
     }
     if (voltaConferencia) return;
-    for (const unidade of unidadesProgresso) if (mudados.includes(campoDaUnidade(unidade))) decidirDeNovo(atual, unidade);
+    const daPessoa = numerosDaPessoa(antes);
+    for (const unidade of unidadesProgresso) if (mudados.includes(campoDaUnidade(unidade))) decidirDeNovo(atual, unidade, daPessoa.includes(unidade));
   }, () => "Alterações desfeitas.", false), "desfazer");
 }
 
@@ -2436,8 +2449,11 @@ function trocarTitulo(obra, titulo) {
   // Com outro título, a capa que vem com o app deixaria de ser achada.
   if (!urlCapaPublicada(obra.capa) && capaDoApp && !localizarCapa(titulo)?.arquivo) aplicarCapaEscolhida(obra, capaDoApp);
   obra.titulo = titulo;
-  // As contagens foram consultadas pelo título antigo; sem elas, a obra volta para a fila da conferência.
+  // As contagens foram consultadas pelo título antigo; sem elas, a obra volta para a fila da conferência. O número que é decisão
+  // da pessoa continua valendo quando o título novo for conferido.
+  const daPessoa = numerosDaPessoa(obra);
   delete obra.conferencia;
+  guardarNumerosDigitados(obra, daPessoa);
 }
 
 /**
