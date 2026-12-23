@@ -67,14 +67,16 @@
             <button id="conferir-contagens" type="button" hidden>Conferir volumes e capítulos</button>
           </div>
         </div>
-        <div class="controles-catalogo">
+        <div class="controles-catalogo filtros-catalogo">
           <label for="busca-titulo">Buscar por título
             <input id="busca-titulo" type="search">
           </label>
+          <button id="abrir-filtros" type="button" aria-expanded="false" aria-controls="filtros-extras">Filtros</button>
+          <div id="filtros-extras" class="filtros-extras">
           <label for="filtro-leitura">Situação de leitura
             <select id="filtro-leitura">
               <option value="">Todas</option>
-              <option value="quero-ler">Quero ler (Prioridade e Próximos)</option>
+              <option value="quero-ler">Quero ler</option>
             </select>
           </label>
           <label for="filtro-publicacao">Publicação
@@ -90,6 +92,7 @@
             <input id="filtro-tempo" type="number" min="0" step="any">
           </label>
           <button id="limpar-filtros" type="button">Limpar filtros</button>
+          </div>
           <p id="resultado-catalogo" role="status"></p>
         </div>
         <p id="mensagem-leitura" role="status"></p>
@@ -179,9 +182,9 @@
       <label>Minutos por capítulo <input name="minutos" type="number" min="0.1" max="60" step="any" value="5"></label>
       <label>Tempo estimado em horas (opcional) <input name="tempo" type="number" min="0" step="any"></label>
       <p id="base-tempo-manga" class="ajuda-cadastro" role="status"></p>
-      <p id="aviso-dados-manga" class="ajuda-cadastro" role="status"></p>
-      <p id="erro-adicionar" role="alert"></p>
       <div class="acoes-dialogo">
+        <p id="aviso-dados-manga" class="ajuda-cadastro" role="status"></p>
+        <p id="erro-adicionar" role="alert"></p>
         <button id="cancelar-adicao" type="button">Cancelar</button>
         <button type="submit">Salvar mangá</button>
       </div>

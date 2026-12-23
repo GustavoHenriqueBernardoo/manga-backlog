@@ -7,7 +7,7 @@
   --traco: #747472;
   --traco-leve: #3a3a39;
   --papel: #f2f1ed;
-  --grafite: #bdbcb7;
+  --grafite: #c6c5c0;
   --lapis: #9bdcf2;
   --lapis-claro: #c3ecf9;
   --lapis-tinta: #0b2a36;
@@ -126,7 +126,9 @@ progress::-moz-progress-bar { background: var(--papel); }
 .controles-catalogo label { display: grid; gap: 0.25rem; color: var(--grafite); font-size: 0.875rem; }
 .controles-catalogo label:has([type="search"]) { flex: 2 1 14rem; }
 .controles-catalogo :is(input, select) { max-width: 100%; color: var(--papel); font-size: 1rem; }
-#filtro-leitura { width: 11rem; text-overflow: ellipsis; }
+#filtro-leitura { width: 13rem; }
+#abrir-filtros { display: none; }
+.filtros-extras { display: contents; }
 #filtro-tempo { width: 100%; }
 #aviso-substituicao { flex-basis: 100%; }
 #resultado-catalogo { flex-basis: 100%; }
@@ -142,7 +144,9 @@ progress::-moz-progress-bar { background: var(--papel); }
 .situacao[data-situacao="Lendo"] { padding: 0.1rem 0.55rem; border-radius: 0.15rem; background: var(--papel); color: var(--tinta); font-family: var(--letreiro); font-weight: 600; }
 .resumo-progresso { display: grid; gap: 0.1rem; color: var(--grafite); font-size: 0.875rem; line-height: 1.4; overflow-wrap: anywhere; }
 
-.entrada-catalogo { display: grid; grid-template-columns: auto minmax(0, 1.6fr) 7rem minmax(0, 1fr); align-items: center; gap: 1rem; width: 100%; padding: 0.6rem; border: 0; background: transparent; text-align: left; }
+.entrada-catalogo { display: grid; grid-template-columns: auto minmax(0, 1.6fr) 10rem minmax(0, 1fr); align-items: center; gap: 1rem; width: 100%; padding: 0.6rem; border: 0; background: transparent; text-align: left; }
+/* Coluna fixa: sem o selo, oculto em "Sem classificação", o resumo ocuparia o lugar dele. */
+.titulos-catalogo:not(.modo-capas) .resumo-progresso { grid-column: 4; }
 .titulos-catalogo:not(.modo-capas) > li + li { border-top: 1px solid var(--traco-leve); }
 .titulos-catalogo:not(.modo-capas) .entrada-catalogo:is(:hover, [aria-expanded="true"]) { background: var(--folha-alta); }
 
@@ -197,6 +201,7 @@ progress::-moz-progress-bar { background: var(--papel); }
 
 /* Diálogos */
 dialog { width: min(27rem, calc(100% - 2rem)); padding: 1.5rem; border: 0; border-radius: 0.75rem; color: inherit; background: var(--folha); }
+dialog:has(> .form-colecao) { padding-bottom: 0; scroll-padding-bottom: 16rem; }
 dialog::backdrop { background: #000000b3; }
 .form-colecao { display: grid; gap: 0.8rem; }
 .form-colecao h2 { font-size: 1.6rem; line-height: 1.15; }
@@ -205,7 +210,7 @@ dialog::backdrop { background: #000000b3; }
 :is(.form-colecao, .revisao-contagens) [role="alert"] { color: var(--erro); }
 :is(.form-colecao, .revisao-contagens) [role="alert"]:empty, #estado-contagens:empty { display: none; }
 .ajuda-cadastro, #estado-contagens { color: var(--grafite); font-size: 0.875rem; }
-#estado-busca-manga:empty, #base-tempo-manga:empty, #aviso-dados-manga:empty { margin-bottom: -0.8rem; }
+#estado-busca-manga:empty, #base-tempo-manga:empty { margin-bottom: -0.8rem; }
 .resultados-obras { gap: 0.5rem; }
 .resultados-obras button { display: flex; align-items: center; gap: 0.75rem; width: 100%; text-align: left; }
 .resultados-obras button[aria-pressed="true"] { border-color: var(--papel); }
@@ -214,7 +219,11 @@ dialog::backdrop { background: #000000b3; }
 #divergencias-manga > div { display: grid; gap: 0.3rem; margin-bottom: 0.5rem; }
 #divergencias-manga button { justify-self: start; }
 .acoes-dialogo { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-.form-colecao .acoes-dialogo { justify-content: flex-end; margin-top: 0.5rem; }
+/* Rodapé preso: salvar e o motivo de uma falha ficam à vista em qualquer ponto do formulário. */
+.form-colecao .acoes-dialogo { position: sticky; bottom: 0; justify-content: flex-end; margin-inline: -1.5rem; padding: 0.9rem 1.5rem 1.5rem; background: var(--folha); }
+.form-colecao .acoes-dialogo > p { flex: 1 0 100%; }
+#aviso-dados-manga:empty { margin-bottom: -0.5rem; }
+#form-adicionar .acoes-dialogo { border-top: 1px solid var(--traco-leve); }
 
 #detalhes-celular { inset: 0; margin: 0; width: 100%; max-width: none; height: 100dvh; max-height: none; padding: 0; border-radius: 0; }
 body:has(#detalhes-celular[open]) { overflow: hidden; }
@@ -238,12 +247,23 @@ body:has(#detalhes-celular[open]) { overflow: hidden; }
   .modo-capas { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.75rem 1rem; }
   .leitura-atual { grid-template-columns: 6.5rem minmax(0, 1fr); }
   .leitura-atual .editar-atalho { padding-inline: 0.4rem; }
-  .cuidados-colecao { column-gap: 0.75rem; }
+  .cuidados-colecao { flex: 1 0 100%; flex-wrap: nowrap; gap: 0.75rem; }
+  .cuidados-colecao button { flex: 1 1 0; padding-block: 0; line-height: 1.3; text-align: left; }
   .abas-leitura { flex: 1 0 100%; gap: 0.4rem; }
   .abas-leitura button { flex: 1 0 auto; padding-inline: 0.8rem; }
   .controles-catalogo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .controles-catalogo > :is(p, label:has([type="search"])) { grid-column: 1 / -1; }
-  .controles-catalogo :is(select, input) { width: 100%; }
+  .controles-catalogo > p { grid-column: 1 / -1; }
+  .filtros-catalogo { grid-template-columns: minmax(0, 1fr) auto; }
+  #abrir-filtros { display: block; }
+  .filtros-extras { display: none; grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 0.75rem; }
+  #abrir-filtros[aria-expanded="true"] { border-color: var(--papel); }
+  #abrir-filtros[aria-expanded="true"] + .filtros-extras { display: grid; }
+  .controles-catalogo :is(select, input, #filtro-leitura) { width: 100%; }
+}
+
+/* Em telas muito baixas, como o celular deitado, o rodapé preso tomaria metade do formulário. */
+@media (max-height: 30rem) {
+  .form-colecao .acoes-dialogo { position: static; }
 }
 
 @media (prefers-reduced-motion: reduce) {

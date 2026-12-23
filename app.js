@@ -9,6 +9,7 @@ const titulos = document.querySelector("#titulos");
 const buscaTitulo = document.querySelector("#busca-titulo");
 const filtroLeitura = document.querySelector("#filtro-leitura");
 const abasLeitura = document.querySelector("#abas-leitura");
+const abrirFiltros = document.querySelector("#abrir-filtros");
 const filtroPublicacao = document.querySelector("#filtro-publicacao");
 const filtroTempo = document.querySelector("#filtro-tempo");
 const botaoLimparFiltros = document.querySelector("#limpar-filtros");
@@ -41,6 +42,8 @@ const formularioRemover = document.querySelector("#form-remover");
 const avisoRemover = document.querySelector("#aviso-remover");
 const erroRemover = document.querySelector("#erro-remover");
 const situacoesLeitura = ["Já li", "Prioridade", "Próximos", "Sem classificação", "Lendo"];
+// Só o texto da tela: a coleção e os backups guardam os nomes de situacoesLeitura.
+const rotulosDeLeitura = { "Já li": "Lido", Prioridade: "Quero ler: prioridade", "Próximos": "Quero ler: próximos" };
 const gruposDeLeitura = { "quero-ler": ["Prioridade", "Próximos"] };
 const publicacoes = {
   complete: { rotulo: "Concluída", valor: "Complete", aliases: ["complete", "finished", "concluida"] },
@@ -82,9 +85,9 @@ detalhesCelular.addEventListener("cancel", (evento) => {
 });
 
 for (const situacao of situacoesLeitura) {
-  filtroLeitura.add(new Option(situacao, situacao));
+  filtroLeitura.add(new Option(rotuloDaSituacao(situacao), situacao));
   const padrao = situacao === "Sem classificação";
-  formularioAdicionar.elements.situacao.add(new Option(situacao, situacao, padrao, padrao));
+  formularioAdicionar.elements.situacao.add(new Option(rotuloDaSituacao(situacao), situacao, padrao, padrao));
 }
 buscaTitulo.addEventListener("input", atualizarCatalogo);
 filtroLeitura.addEventListener("change", atualizarCatalogo);
@@ -94,6 +97,9 @@ for (const aba of abasLeitura.children) {
     atualizarCatalogo();
   });
 }
+abrirFiltros.addEventListener("click", () => {
+  abrirFiltros.setAttribute("aria-expanded", String(abrirFiltros.getAttribute("aria-expanded") !== "true"));
+});
 filtroPublicacao.addEventListener("change", atualizarCatalogo);
 filtroTempo.addEventListener("input", atualizarCatalogo);
 botaoLimparFiltros.addEventListener("click", limparFiltros);
@@ -1418,11 +1424,16 @@ function atualizarResumo() {
     const leitura = linha.dataset.leitura;
     totais.set(leitura, totais.get(leitura) + 1);
   }
-  for (const [rotulo, quantidade] of [["Total de títulos", titulos.children.length], ...totais]) {
+  for (const [nome, quantidade] of [["Total de títulos", titulos.children.length], ...totais]) {
     const item = document.createElement("div");
-    item.append(criarTexto("dt", rotulo), criarTexto("dd", String(quantidade)));
+    item.append(criarTexto("dt", rotuloDaSituacao(nome)), criarTexto("dd", String(quantidade)));
     resumo.append(item);
   }
+}
+
+/** @param {string} situacao nome gravado na coleção @returns {string} texto da tela, igual ao das abas */
+function rotuloDaSituacao(situacao) {
+  return rotulosDeLeitura[situacao] ?? situacao;
 }
 
 function situacaoAtual(manga) {
@@ -1469,7 +1480,7 @@ function criarEntradaCatalogo(manga) {
 
 function seloLeitura(manga) {
   const situacao = situacaoAtual(manga);
-  const selo = criarTexto("span", situacao, "situacao");
+  const selo = criarTexto("span", rotuloDaSituacao(situacao), "situacao");
   selo.dataset.situacao = situacao;
   selo.hidden = situacao === "Sem classificação";
   return selo;
@@ -1992,7 +2003,7 @@ function criarEditorLeitura(manga) {
   const seletor = document.createElement("select");
   const anterior = situacaoAtual(manga);
   seletor.setAttribute("aria-label", "Minha leitura de " + manga.titulo);
-  for (const situacao of situacoesLeitura) seletor.add(new Option(situacao, situacao));
+  for (const situacao of situacoesLeitura) seletor.add(new Option(rotuloDaSituacao(situacao), situacao));
   seletor.value = anterior;
   rotulo.append(seletor);
   const botao = criarTexto("button", "Salvar situação");
@@ -2340,6 +2351,12 @@ function atendeAoFiltroDeLeitura(filtro, situacao) {
   return !filtro || (gruposDeLeitura[filtro] ?? [filtro]).includes(situacao);
 }
 
+/** @param {boolean[]} ligados um valor por filtro que o celular recolhe @returns {string} nome do botão, com a quantidade em uso */
+function rotuloDosFiltros(ligados) {
+  const quantidade = ligados.filter(Boolean).length;
+  return quantidade ? `Filtros (${quantidade})` : "Filtros";
+}
+
 function atualizarCatalogo() {
   if (avisoDeCadastro) {
     mensagemLeitura.textContent = "";
@@ -2353,6 +2370,8 @@ function atualizarCatalogo() {
   const tempoValido = filtroTempo.validity.valid;
   if (tempoValido) filtroTempo.removeAttribute("aria-invalid");
   else filtroTempo.setAttribute("aria-invalid", "true");
+  const semAba = ![...abasLeitura.children].some((aba) => aba.dataset.leitura === leitura);
+  abrirFiltros.textContent = rotuloDosFiltros([semAba, publicacao !== "", limite !== null || !tempoValido]);
   let visiveis = 0;
 
   for (const linha of titulos.children) {

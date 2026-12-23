@@ -14,7 +14,7 @@ const [codigoApp, codigoCapas, pagina] = ["app.js", "capas.js", "index.html"]
   .map((nome) => readFileSync(join(__dirname, "..", nome), "utf8"));
 
 // O app.js depende da página; por isso só as declarações são carregadas, sem executar o início do app.
-const constantes = ["situacoesLeitura", "gruposDeLeitura"].map((nome) => {
+const constantes = ["situacoesLeitura", "rotulosDeLeitura", "gruposDeLeitura"].map((nome) => {
   const trecho = new RegExp(`^const ${nome} = [\\s\\S]*?;$`, "m").exec(codigoApp);
   assert.ok(trecho, `A constante ${nome} não foi encontrada em app.js.`);
   return trecho[0];
@@ -41,6 +41,30 @@ test("a lista de situações continua filtrando uma situação por vez", () => {
     assert.deepEqual(situacoes.filter((outra) => app.atendeAoFiltroDeLeitura(situacao, outra)), [situacao]);
   }
   assert.match(pagina, /<option value="quero-ler">/, "A aba Quero ler precisa da opção equivalente na lista.");
+});
+
+test("a situação aparece com o nome da aba, sem mudar o que é gravado", () => {
+  assert.deepEqual(situacoes.map((situacao) => app.rotuloDaSituacao(situacao)),
+    ["Lido", "Quero ler: prioridade", "Quero ler: próximos", "Sem classificação", "Lendo"]);
+  for (const { filtro, rotulo } of abas.filter((aba) => aba.filtro)) {
+    for (const situacao of situacoes.filter((nome) => app.atendeAoFiltroDeLeitura(filtro, nome))) {
+      assert.ok(app.rotuloDaSituacao(situacao).startsWith(rotulo), `${situacao} deveria começar com ${rotulo}.`);
+    }
+  }
+  assert.match(codigoApp, /^const situacoesLeitura = \["Já li", "Prioridade", "Próximos", "Sem classificação", "Lendo"\];$/m);
+  assert.equal(codigoApp.match(/new Option\(rotuloDaSituacao\(situacao\), situacao[,)]/g)?.length, 3, "As três listas gravam o nome original.");
+  assert.doesNotMatch(codigoApp, /new Option\(situacao,/);
+});
+
+test("o botão Filtros conta só os filtros em uso", () => {
+  assert.equal(app.rotuloDosFiltros([false, false, false]), "Filtros");
+  assert.equal(app.rotuloDosFiltros([true, false, true]), "Filtros (2)");
+});
+
+test("o aviso e o erro do cadastro ficam no mesmo rodapé de Salvar mangá", () => {
+  const formulario = /<form id="form-adicionar"[\s\S]*?<\/form>/.exec(pagina)?.[0] ?? "";
+  const rodape = /<div class="acoes-dialogo">[\s\S]*?<\/div>/.exec(formulario)?.[0] ?? "";
+  for (const trecho of ['id="aviso-dados-manga"', 'id="erro-adicionar"', "Salvar mangá"]) assert.ok(rodape.includes(trecho), trecho);
 });
 
 test("o fundo usa primeiro as capas em leitura, sem repetir nem passar de dez", () => {
