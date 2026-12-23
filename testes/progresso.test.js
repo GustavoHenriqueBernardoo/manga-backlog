@@ -659,7 +659,7 @@ test("um passo no cartão não tira nenhum outro do lugar", () => {
   assert.ok(antes.length === 3 && cartoes().every((cartao, indice) => cartao === antes[indice]), "Mudar uma obra fora da leitura também não mexe neles.");
 });
 
-test("Preencher capas verificadas troca só a imagem, sem refazer cartões, botões nem detalhes", async () => {
+for (const menuAberto of [true, false]) test(`Preencher capas verificadas troca só a imagem, sem refazer cartões, botões nem detalhes; menu ${menuAberto ? "aberto" : "fechado"}`, async () => {
   const [a, b] = [porVolume("2", { id: "a", titulo: "Ensaio A" }), porVolume("12", { id: "b", titulo: "Ensaio B" })];
   const { pagina, entradas, cartoes } = abrirListas([a, b]);
   pagina.atualizarObraVisivel({ ...b, situacaoPessoal: "Já li" }, true);
@@ -675,7 +675,7 @@ test("Preencher capas verificadas troca só a imagem, sem refazer cartões, bot�
   const noMenu = [];
   runInContext(codigoCapas, pagina);
   Object.assign(pagina, {
-    abrirManutencao: {}, menuManutencao: { querySelectorAll: () => [elemento("#revisar-capas")].filter((item) => !item.hidden) },
+    abrirManutencao: {}, mensagemLeitura: { textContent: "" }, menuManutencao: { matches: () => menuAberto, querySelectorAll: () => [elemento("#revisar-capas")].filter((item) => !item.hidden) },
     document: { querySelector: elemento }, URL, AbortController, capasIndisponiveis: new Map(), importacaoAtual: 0, podeSalvar: true, importando: false, colecaoEmPrevia: null,
     obraAberta: a, abertosPelaLeitura: true, origemDetalhes: cartoes()[0].firstElementChild,
     detalhesObra: { querySelector: () => ({ replaceWith: (/** @type {string} */ nova) => { detalhes.miniatura = nova; } }) },
@@ -696,6 +696,7 @@ test("Preencher capas verificadas troca só a imagem, sem refazer cartões, bot�
   pagina.seletorDeCapa = pagina.configurarSeletorDeCapa();
   await elemento("#preencher-capas").click();
   assert.match(elemento("#progresso-capas").textContent, /^Capas de volume 1 preenchidas: 2\. Títulos ainda pendentes: 0\.$/);
+  assert.equal(pagina.mensagemLeitura.textContent, menuAberto ? "" : elemento("#progresso-capas").textContent, "Com o menu fechado, o fim da busca aparece no catálogo.");
   assert.deepEqual(detalhes, { miniatura: capaA, refeitos: 0, fundos: 2, pendentes: ["Revisar capas pendentes (2)", "Revisar capas pendentes (1)"] });
   assert.deepEqual(noMenu, ["Manutenção (2)", "Parar busca de capas", "Manutenção (1)", "Parar busca de capas"], "O número do menu acompanha a busca.");
   assert.deepEqual([pagina.abrirManutencao.textContent, elemento("#preencher-capas span").textContent, elemento("#preencher-capas").hidden], ["Manutenção", "Preencher capas verificadas", true]);

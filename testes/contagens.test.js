@@ -1164,6 +1164,42 @@ test("o resumo na página acompanha as escolhas feitas depois da conferência", 
   assert.match(mensagem(), /^Conferência automática desligada/, "O resumo não apaga outro aviso.");
 });
 
+test("a janela da conferência diz por que ela parou, junto das quantidades", async (t) => {
+  const conferida = conferir(obra(undefined, { id: "Pronta", titulo: "Pronta" }), publicos.vinland);
+  const semRede = { "Obra 1": new TypeError("Failed to fetch") };
+  const abrirEConferir = async (/** @type {Parameters<typeof simularConferidor>[0]} */ opcoes) => {
+    const simulado = simularConferidor(opcoes);
+    simulado.pagina("#conferir-contagens").acionar();
+    simulado.pagina("#dialog-contagens").scrollTop = 300;
+    simulado.pagina("#form-contagens").acionar("submit");
+    assert.equal(simulado.pagina("#dialog-contagens").scrollTop, 0, "O andamento fica no alto da janela.");
+    await simulado.terminar();
+    return { ...simulado, estado: () => simulado.pagina("#estado-contagens").textContent };
+  };
+  await t.test("sem rede", async () => {
+    const { estado, mensagem } = await abrirEConferir({ mangas: [conferida, ...obrasDeEnsaio(1)], kitsu: semRede });
+    assert.ok(estado().startsWith(`${mensagem()} Volumes: `), estado());
+    assert.match(estado(), /^As fontes não responderam\..* sem conferência 1\./);
+  });
+  await t.test("sem espaço para gravar", async () => {
+    const { estado } = await abrirEConferir({ mangas: obrasDeEnsaio(1), autorizada: true, cheio: true });
+    assert.match(estado(), /^Não foi possível ler ou gravar a coleção/);
+  });
+  await t.test("desligada pela pessoa", async () => {
+    const { estado, pagina } = await abrirEConferir({ mangas: obrasDeEnsaio(1) });
+    assert.match(estado(), /^Volumes: /, "Terminou: só as quantidades.");
+    pagina("#desligar-contagens").acionar();
+    assert.match(estado(), /^Conferência automática desligada\. .* Volumes: /);
+  });
+  await t.test("parou com a janela fechada", async () => {
+    const { conferidor, terminar, pagina } = simularConferidor({ mangas: obrasDeEnsaio(1), autorizada: true, kitsu: semRede });
+    conferidor.continuar();
+    await terminar();
+    pagina("#conferir-contagens").acionar();
+    assert.match(pagina("#estado-contagens").textContent, /^As fontes não responderam\./);
+  });
+});
+
 test("CA-12: falhas param a conferência sem perder o que já foi gravado", async (t) => {
   await t.test("grava em lotes e respeita a pausa pedida pela fonte", async () => {
     // O primeiro lote faz um pedido à Wikipédia; o segundo recebe o limite de uso.

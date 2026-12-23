@@ -98,6 +98,25 @@ test("o botão do menu soma as pendências à vista", () => {
   assert.deepEqual(somar([2, false], [3, true]), ["Manutenção (2)", "2 pendências"]);
 });
 
+test("sem internet, uma capa que não carrega não vira pendência", () => {
+  /** @param {boolean} onLine @returns {number} capas marcadas para revisão */
+  const falhar = (onLine) => {
+    /** @type {Record<string, Function>} */
+    const ouvintes = {};
+    const imagem = { addEventListener: (/** @type {string} */ tipo, /** @type {Function} */ acao) => { ouvintes[tipo] = acao; } };
+    Object.assign(app, {
+      navigator: { onLine }, capasIndisponiveis: new Map(), seletorDeCapa: { atualizarPendencias() {} },
+      enderecoDaCapa: () => "capa.jpg", criarMiniatura: () => ({ querySelector: () => imagem }),
+    });
+    app.miniaturaDaObra({ id: "a", titulo: "Ensaio" });
+    ouvintes.error();
+    return app.capasIndisponiveis.size;
+  };
+  const originais = { enderecoDaCapa: app.enderecoDaCapa, criarMiniatura: app.criarMiniatura };
+  assert.deepEqual([falhar(false), falhar(true)], [0, 1]);
+  Object.assign(app, originais);
+});
+
 test("escolher um item fecha o menu antes da ação, menos o preenchimento de capas", () => {
   // Na fase de captura (`true`), o foco volta ao botão do menu antes de a janela abrir, e é para ele que ela o devolve.
   const acao = /^menuManutencao\.addEventListener\("click"[\s\S]*?^\}, true\);$/m.exec(codigoApp);

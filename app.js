@@ -1040,6 +1040,8 @@ function configurarSeletorDeCapa() {
         : controle.signal.aborted || geracao !== importacaoAtual ? " Busca interrompida."
           : resultadosLote.falhaConsulta ? " Tente as consultas que falharam novamente mais tarde." : "";
       progressoLote.textContent = [resumo, ...motivos].join(" ") + interrupcao;
+      // Com o menu fechado, ninguém veria que a busca terminou.
+      if (!menuManutencao.matches(":popover-open")) mensagemLeitura.textContent = progressoLote.textContent;
     }
   }
 
@@ -1427,7 +1429,9 @@ function configurarConferencia() {
       : "Os títulos da sua coleção irão para a Kitsu e a Wikipédia em inglês; nada mais é enviado. Depois da primeira vez, o app confere sozinho as obras novas e, a cada 30 dias, as que ainda podem mudar.";
     const quantidades = catalogo.some((manga) => manga.conferencia) ? descreverMarcas() : "";
     estado.setAttribute("aria-busy", String(!!lote));
-    estado.textContent = lote ? andamento.textContent : quantidades;
+    // Se a conferência parou antes do fim, o motivo vem antes das quantidades: na página, ele ficaria atrás da janela.
+    const parada = comResumo ? "" : andamento.textContent;
+    estado.textContent = lote ? parada : [parada, quantidades].filter(Boolean).join(" ");
     let faltam = recusadas.size > 0;
     try {
       faltam ||= pendentes().length > 0;
@@ -1489,7 +1493,8 @@ function configurarConferencia() {
     }
     tentativas = 0;
     recusadas.clear();
-    // A janela continua aberta, com o andamento: na página, ele fica no catálogo, longe do menu.
+    // A janela continua aberta, com o andamento no alto: na página, ele fica no catálogo, longe do menu.
+    dialogo.scrollTop = 0;
     conferir();
     fechar.focus();
   });
@@ -2718,6 +2723,8 @@ function miniaturaDaObra(manga) {
   const imagem = miniatura.querySelector("img");
   if (imagem && manga.id) {
     imagem.addEventListener("error", () => {
+      // Sem internet, nenhuma capa carrega, e isso não é uma pendência.
+      if (!navigator.onLine) return;
       capasIndisponiveis.set(manga.id, endereco);
       seletorDeCapa.atualizarPendencias();
     }, { once: true });
