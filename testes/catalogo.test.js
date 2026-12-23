@@ -171,6 +171,18 @@ test("na Lista, o progresso tem coluna própria mesmo sem o selo da situação",
   assert.equal(valorNoEstilo(`${linha} :is(.titulo-entrada, .situacao, .resumo-progresso)`, "grid-column", "max-width: 55rem"), "2");
 });
 
+test("o próximo passo da leitura usa o azul dos botões principais", () => {
+  const regra = /([^{}]+)\{\s*border-color: transparent;\s*background: var\(--lapis\);\s*color: var\(--lapis-tinta\);/.exec(semComentarios);
+  assert.ok(regra?.[1].split(",").map((seletor) => seletor.trim()).includes(".passo-principal"));
+});
+
+test("a janela dos detalhes ocupa a tela toda só no celular", () => {
+  assert.equal(valorNoEstilo("#detalhes-celular", "width"), "min(30rem, calc(100% - 2rem))");
+  assert.equal(valorNoEstilo("#detalhes-celular", "width", "max-width: 55rem"), "100%");
+  assert.equal(valorNoEstilo("#detalhes-celular", "height", "max-width: 55rem"), "100dvh");
+  assert.equal(valorNoEstilo("html", "scrollbar-gutter"), "stable", "Sem isto, a página se desloca ao abrir a janela.");
+});
+
 test("os textos têm contraste de 4,5:1, inclusive sobre capas brancas no topo", () => {
   /** @param {number[]} rgb @returns {number} luminância relativa da WCAG */
   const luminancia = (rgb) => rgb.map((canal) => canal / 255)

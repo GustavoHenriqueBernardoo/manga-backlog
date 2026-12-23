@@ -1,4 +1,4 @@
-/* Cinzas neutros: a cor da tela vem das capas. --lapis, o azul do lápis de rascunho, é só dos botões principais. */
+/* Cinzas neutros: a cor da tela vem das capas. --lapis, o azul do lápis de rascunho, é dos botões principais e do próximo passo da leitura. */
 :root {
   color-scheme: dark;
   --tinta: #131313;
@@ -35,14 +35,14 @@ summary { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--papel); outline-offset: 3px; }
 a { color: var(--papel); text-underline-offset: 0.2em; }
 
-#adicionar-manga, #salvar-colecao, .botao-arquivo, #confirmar-capa:not(:disabled),
+#adicionar-manga, #salvar-colecao, .botao-arquivo, .passo-principal, #confirmar-capa:not(:disabled),
 .form-colecao:not(#form-remover) .acoes-dialogo > button[type="submit"]:not(:disabled) {
   border-color: transparent;
   background: var(--lapis);
   color: var(--lapis-tinta);
   font-weight: 650;
 }
-:is(#adicionar-manga, #salvar-colecao, .botao-arquivo, #confirmar-capa, .form-colecao:not(#form-remover) .acoes-dialogo > button[type="submit"]):not(:disabled):hover {
+:is(#adicionar-manga, #salvar-colecao, .botao-arquivo, .passo-principal, #confirmar-capa, .form-colecao:not(#form-remover) .acoes-dialogo > button[type="submit"]):not(:disabled):hover {
   border-color: transparent;
   background: var(--lapis-claro);
 }
@@ -98,11 +98,14 @@ progress::-moz-progress-bar { background: var(--papel); }
 .ficha-leitura { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 0.3rem; }
 .ficha-leitura > :is(.resumo-progresso, progress) { flex: 1 0 100%; }
 .ficha-leitura .resumo-progresso { color: var(--papel); font-size: 0.95rem; }
-.leitura-atual .editar-atalho { padding-inline: 0.6rem; border-color: transparent; background: transparent; font-size: 0.875rem; }
+/* Com estas folgas, os dois botões cabem na mesma linha em 390 e em 1280 px de largura. */
+.leitura-atual .passo-principal { padding-inline: 0.75rem; }
+.leitura-atual .editar-atalho { padding-inline: 0.4rem; border-color: transparent; background: transparent; font-size: 0.875rem; }
 .leitura-atual .editar-atalho:hover { border-color: var(--grafite); }
 .restante-atual { display: grid; align-content: start; gap: 0.35rem; margin-top: 0.7rem; font-size: 0.875rem; line-height: 1.4; overflow-wrap: anywhere; }
 .restante-atual p + p { color: #d3d2cd; }
 .estado-leitura { font-size: 0.875rem; }
+.desfazer { padding-inline: 0.4rem; border-color: transparent; background: transparent; text-decoration: underline; text-underline-offset: 0.25em; }
 .estado-leitura:not(:empty) { margin-top: 0.5rem; }
 
 /* Catálogo */
@@ -178,7 +181,7 @@ progress::-moz-progress-bar { background: var(--papel); }
 .restante-leitura progress { margin-block: 0.4rem; }
 .tempo-restante, .generos, .ajuda-cadastro { color: var(--grafite); }
 .detalhes-obra details > form { margin-top: 0.5rem; }
-.detalhes-obra :is(.estado-detalhes, .avanco-detalhes):empty { display: none; }
+.detalhes-obra :is(.estado-detalhes, .passos-detalhes):empty { display: none; }
 .dados-obra { display: grid; gap: 0.75rem; }
 .metadados-obra { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.4rem; font-size: 0.875rem; }
 .metadados-obra dt { color: var(--grafite); }
@@ -225,13 +228,16 @@ dialog::backdrop { background: #000000b3; }
 #aviso-dados-manga:empty { margin-bottom: -0.5rem; }
 #form-adicionar .acoes-dialogo { border-top: 1px solid var(--traco-leve); }
 
-#detalhes-celular { inset: 0; margin: 0; width: 100%; max-width: none; height: 100dvh; max-height: none; padding: 0; border-radius: 0; }
+/* No computador, só para as obras abertas em "Continuar lendo". No celular, a janela ocupa a tela toda. */
+#detalhes-celular { width: min(30rem, calc(100% - 2rem)); max-height: calc(100dvh - 4rem); padding: 0; }
+html { scrollbar-gutter: stable; }
 body:has(#detalhes-celular[open]) { overflow: hidden; }
 
 /* O mesmo limite de telaCompacta em app.js. Alvos de 44 px para o dedo. */
 @media (max-width: 55rem) {
   :root { --alvo: 2.75rem; }
   summary { padding-block: 0.75rem; }
+  #detalhes-celular { inset: 0; margin: 0; width: 100%; max-width: none; height: 100dvh; max-height: none; border-radius: 0; }
   .area-catalogo { grid-template-columns: minmax(0, 1fr); }
   .leitura-atual .titulo-entrada { min-width: var(--alvo); min-height: var(--alvo); margin-block: -0.6rem -0.4rem; }
   .titulos-catalogo:not(.modo-capas) .entrada-catalogo { grid-template-columns: auto minmax(0, 1fr); gap: 0.15rem 0.9rem; }
@@ -246,7 +252,6 @@ body:has(#detalhes-celular[open]) { overflow: hidden; }
   .fundo-capas img { flex-basis: 9rem; width: 9rem; }
   .modo-capas { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.75rem 1rem; }
   .leitura-atual { grid-template-columns: 6.5rem minmax(0, 1fr); }
-  .leitura-atual .editar-atalho { padding-inline: 0.4rem; }
   .cuidados-colecao { flex: 1 0 100%; flex-wrap: nowrap; gap: 0.75rem; }
   .cuidados-colecao button { flex: 1 1 0; padding-block: 0; line-height: 1.3; text-align: left; }
   .abas-leitura { flex: 1 0 100%; gap: 0.4rem; }

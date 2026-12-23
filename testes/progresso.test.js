@@ -1,7 +1,7 @@
 // @ts-check
 "use strict";
 
-// Testes do progresso e dos cartões de "Continuar lendo", com obras fictícias.
+// Testes do progresso, dos passos da leitura e dos cartões de "Continuar lendo", com obras fictícias.
 // Execute na pasta do projeto: node --test
 
 const test = require("node:test");
@@ -22,6 +22,12 @@ const { createContext, runInContext } = require("node:vm");
  * @property {string} [tempo]
  * @property {{unidade: string, valor: string}} [progresso]
  * @property {{capitulo?: Ajuste, volume?: Ajuste}} [totaisParaCalculo]
+ * @property {string} [situacaoPessoal]
+ * @property {string} [inicio]
+ * @property {string | null} [inicioPessoal]
+ * @property {string} [conclusao]
+ * @property {any} [conclusaoPessoal]
+ * @property {any} [conferencia]
  */
 
 const codigoApp = readFileSync(join(__dirname, "..", "app.js"), "utf8");
@@ -36,7 +42,7 @@ function constanteDoApp(nome) {
 }
 
 // O app.js depende da página; por isso só as declarações são carregadas, sem executar o início do app.
-const constantes = ["publicacoes", "unidadesProgresso", "situacoesLeitura", "formatoBackup"].map(constanteDoApp);
+const constantes = ["publicacoes", "unidadesProgresso", "situacoesLeitura", "formatoBackup", "camposDaLeitura"].map(constanteDoApp);
 const funcoes = codigoApp.match(/^(?:async )?function \w+\([\s\S]*?^}/gm) ?? [];
 
 /** @returns {Record<string, any>} ambiente novo, com os dois arquivos carregados em separado, como na página */
@@ -240,7 +246,7 @@ function avancar({ nosDetalhes = false, falha = false, cartaoSumiu = false } = {
   const obra = porVolume("2", { id: "a" });
   let salva = { versao: 2, arquivo: "", mangas: [obra] };
   const criarLugar = () => {
-    const estado = { textContent: "" };
+    const estado = { textContent: "", append() {} };
     /** @type {Record<string, any>} */
     const botao = { focado: false, focus() { botao.focado = true; } };
     return { estado, botao, dataset: { id: "a" }, querySelector: (/** @type {string} */ seletor) => (/estado/.test(seletor) ? estado : botao) };
@@ -256,7 +262,7 @@ function avancar({ nosDetalhes = false, falha = false, cartaoSumiu = false } = {
     atualizarObraVisivel: () => { pagina.leiturasAtuais.children = cartaoSumiu ? [] : [refeito]; },
     criarBotao: (/** @type {string} */ _texto, /** @type {Function} */ acao) => ({ acao, dataset: {} }),
   });
-  pagina.criarAvancoRapido(obra).acao({ currentTarget: { closest: () => (nosDetalhes ? null : antigo) } });
+  pagina.criarPassos(obra, nosDetalhes)[0].acao({ currentTarget: { closest: () => (nosDetalhes ? null : antigo) } });
   return {
     valor: salva.mangas[0].progresso?.valor, noCartaoAntigo: antigo.estado.textContent, noCartao: refeito.estado.textContent,
     nosDetalhes: detalhes.estado.textContent, noCatalogo: pagina.mensagemLeitura.textContent, refeito, detalhes,
@@ -286,6 +292,271 @@ test("aviso do \"+1\" aparece onde o botão foi usado", async (t) => {
   await t.test("no catálogo, se o cartão deixou de existir", () => {
     assert.equal(avancar({ cartaoSumiu: true }).noCatalogo, "Progresso salvo: Ensaio.");
   });
+});
+
+/**
+ * Página simulada para uma obra, com o salvamento do próprio app. Os botões guardam o texto, a classe e a ação.
+ * @param {Obra} obra @param {boolean} [nosDetalhes]
+ */
+function abrirObra(obra, nosDetalhes = false) {
+  const pagina = carregarApp();
+  const tela = {
+    salva: { versao: 2, arquivo: "", mangas: [{ id: "a", ...obra }] }, falha: false, aviso: "", cartaoMantido: false,
+    /** @type {any} */ desfazer: null,
+  };
+  const estado = {
+    set textContent(/** @type {string} */ texto) { tela.aviso = texto; tela.desfazer = null; },
+    append: (/** @type {any[]} */ ...itens) => { tela.desfazer = itens.at(-1); },
+  };
+  const lugar = {
+    dataset: { id: "a" }, contains: () => nosDetalhes,
+    querySelector: (/** @type {string} */ seletor) => (/estado/.test(seletor) ? estado : { focus() {} }),
+  };
+  Object.assign(pagina, {
+    obraAberta: null, mensagemLeitura: {}, leiturasAtuais: { children: [lugar] }, detalhesObra: lugar,
+    lerColecaoSalva: () => structuredClone(tela.salva),
+    gravarColecao: (/** @type {typeof tela.salva} */ colecao) => {
+      if (tela.falha) throw new Error("cheio");
+      return tela.salva = structuredClone(pagina.validarColecao(colecao));
+    },
+    atualizarObraVisivel: (/** @type {Obra} */ _obra, /** @type {boolean} */ manter) => { tela.cartaoMantido = manter; },
+    criarBotao: (/** @type {string} */ texto, /** @type {Function} */ acao, /** @type {string} */ classe) => ({ texto, acao, classe, dataset: {} }),
+  });
+  const evento = { detail: 1, currentTarget: { closest: () => (nosDetalhes ? null : lugar) } };
+  return {
+    pagina, tela, atual: () => tela.salva.mangas[0],
+    /** @returns {string[]} botões em ordem; "*" marca os azuis */
+    passos: () => [...pagina.criarPassos(tela.salva.mangas[0], nosDetalhes)]
+      .map(({ texto, classe }) => texto + (classe === "passo-principal" ? "*" : "")),
+    /** @param {string} texto @param {number} [detail] quantos toques seguidos o navegador contou no mesmo ponto */
+    tocar: (texto, detail = 1) => pagina.criarPassos(tela.salva.mangas[0], nosDetalhes).find((/** @type {any} */ passo) => passo.texto === texto).acao({ ...evento, detail }),
+    desfazer: (detail = 1) => tela.desfazer.acao({ ...evento, detail }),
+  };
+}
+
+const conferida = (/** @type {boolean | null} */ completa) => ({
+  consultadaEm: "2026-12-01T00:00:00.000Z", volumes: { marca: "não conferido", total: null }, capitulos: { marca: "não conferido", total: null },
+  contagens: { completa, pagina: null, japoneses: null, americanos: null, livros: null, ultimoCapitulo: null, kitsuVolumes: null, kitsuCapitulos: null },
+});
+
+test("cada momento da leitura mostra o próximo passo, com o azul nele", async (t) => {
+  const semProgresso = { progresso: undefined };
+  /** @type {[string, Obra, string[], string[]][]} nome, obra, botões no cartão e nos detalhes */
+  const casos = [
+    ["quero ler", porVolume("2", { situacao: "Próximos", ...semProgresso }), ["Começar a ler*"], ["Começar a ler*"]],
+    ["sem classificação, com progresso antigo", porVolume("2", { situacao: "Sem classificação" }), ["+1 volume*", "Começar a ler"], ["+1 volume*", "Começar a ler"]],
+    ["lendo, sem progresso", porVolume("2", semProgresso), ["+1 capítulo*", "+1 volume*"], ["+1 capítulo*", "+1 volume*", "Terminei"]],
+    ["lendo, no meio", porCapitulo("30"), ["+1 capítulo*"], ["+1 capítulo*", "Terminei"]],
+    ["completa, no total", porCapitulo("120"), ["Terminei*"], ["Terminei*"]],
+    ["completa, acima do total", porCapitulo("121"), ["Terminei*"], ["Terminei*"]],
+    ["publicação desconhecida, no total", porCapitulo("120", { publicacao: "" }), ["Terminei*"], ["Terminei*"]],
+    ["completa, sem total exato", porCapitulo("30", { capitulos: "~65" }), ["+1 capítulo*"], ["+1 capítulo*", "Terminei"]],
+    ["em andamento, em dia", porVolume("12", { publicacao: "Ongoing" }), ["+1 volume*"], ["+1 volume*"]],
+    ["em andamento, além do total", porVolume("13", { publicacao: "Ongoing" }), ["+1 volume*"], ["+1 volume*"]],
+    ["em hiato, em dia", porCapitulo("120", { publicacao: "Em hiato" }), ["+1 capítulo*"], ["+1 capítulo*"]],
+    ["em andamento na coleção, completa na conferência", porVolume("12", { publicacao: "Ongoing", conferencia: conferida(true) }), ["+1 volume*", "Terminei"], ["+1 volume*", "Terminei"]],
+    ["completa na coleção, em andamento na conferência", porVolume("12", { conferencia: conferida(false) }), ["+1 volume*", "Terminei"], ["+1 volume*", "Terminei"]],
+    ["capítulo fracionado", porCapitulo("12.5"), [], ["Terminei*"]],
+    ["lido", porVolume("2", { situacao: "Já li" }), [], []],
+    ["a situação escolhida vale mais que a da planilha", porVolume("2", { situacao: "Lendo", situacaoPessoal: "Já li" }), [], []],
+  ];
+  for (const [nome, obra, noCartao, nosDetalhes] of casos) {
+    if (!obra.progresso) delete obra.progresso;
+    if (!obra.totaisParaCalculo) delete obra.totaisParaCalculo;
+    await t.test(nome, () => assert.deepEqual([abrirObra(obra).passos(), abrirObra(obra, true).passos()], [noCartao, nosDetalhes]));
+  }
+});
+
+test("começar, avançar e terminar grava a situação, as datas e o progresso", () => {
+  const hoje = app.dataDeHoje();
+  const { pagina, tela, atual, tocar } = abrirObra({ titulo: "Ensaio", situacao: "Próximos", publicacao: "Complete", volumes: "2" });
+  const original = structuredClone(atual());
+  tocar("Começar a ler");
+  assert.deepEqual(atual(), { ...original, situacaoPessoal: "Lendo", inicioPessoal: hoje });
+  assert.equal(tela.aviso, `Lendo desde ${pagina.exibirData(hoje)}.`);
+  tocar("+1 volume");
+  assert.deepEqual(atual().progresso, { unidade: "volume", valor: "1" });
+  tocar("+1 volume");
+  tocar("Terminei");
+  assert.deepEqual(atual(), {
+    ...original, situacaoPessoal: "Já li", inicioPessoal: hoje, conclusaoPessoal: hoje, progresso: { unidade: "volume", valor: "2" },
+  });
+  assert.equal(tela.aviso, `Lido em ${pagina.exibirData(hoje)}.`);
+  assert.equal(tela.cartaoMantido, true, "O cartão fica, para o aviso e o Desfazer não sumirem com ele.");
+});
+
+test("dois toques em Começar a ler não escolhem a unidade sem querer", () => {
+  const { atual, tocar } = abrirObra({ titulo: "Ensaio", situacao: "Próximos" });
+  tocar("Começar a ler", 1);
+  tocar("+1 capítulo", 2);
+  assert.equal(atual().progresso, undefined);
+  tocar("+1 capítulo", 1);
+  tocar("+1 capítulo", 2);
+  assert.deepEqual(atual().progresso, { unidade: "capitulo", valor: "2" });
+});
+
+test("toques seguidos no mesmo ponto avançam, mas não terminam nem desfazem sem querer", () => {
+  const { atual, tocar, desfazer } = abrirObra(porVolume("10"));
+  tocar("+1 volume", 1);
+  tocar("+1 volume", 2);
+  tocar("Terminei", 3);
+  assert.deepEqual([atual().progresso?.valor, atual().situacaoPessoal], ["12", undefined]);
+  tocar("Terminei", 1);
+  desfazer(2);
+  assert.equal(atual().situacaoPessoal, "Já li");
+  desfazer(1);
+  assert.equal(atual().situacaoPessoal, undefined);
+});
+
+test("terminar nos detalhes não prende a obra em Continuar lendo", () => {
+  const { tela, tocar } = abrirObra(porVolume("12"), true);
+  tocar("Terminei");
+  assert.equal(tela.cartaoMantido, false);
+});
+
+test("começar a ler mantém uma data de início já registrada", async (t) => {
+  const hoje = app.dataDeHoje();
+  /** @type {[string, Obra, string][]} nome, datas que a obra já tem e início depois do passo */
+  const casos = [
+    ["da planilha", { inicio: "05/03/2024" }, "2024-03-05"],
+    ["escolhida na tela", { inicio: "05/03/2024", inicioPessoal: "2025-01-02" }, "2025-01-02"],
+    ["apagada na tela", { inicio: "05/03/2024", inicioPessoal: null }, hoje],
+    ["anotação que não é data", { inicio: "faz tempo" }, hoje],
+  ];
+  for (const [nome, datas, esperado] of casos) {
+    await t.test(nome, () => {
+      const { pagina, atual, tocar } = abrirObra({ titulo: "Ensaio", situacao: "Prioridade", ...datas });
+      tocar("Começar a ler");
+      assert.equal(pagina.dataInicio(atual()), esperado);
+      assert.equal(atual().inicio, datas.inicio, "O texto da planilha não muda.");
+    });
+  }
+});
+
+test("Desfazer devolve a leitura exatamente como estava", async (t) => {
+  /** @type {[string, Obra, string][]} nome, obra e botão usado */
+  const casos = [
+    ["primeiro +1", { titulo: "Ensaio", situacao: "Lendo" }, "+1 capítulo"],
+    ["+1", porVolume("2"), "+1 volume"],
+    ["começar, com data apagada antes", { titulo: "Ensaio", situacao: "Próximos", inicioPessoal: null }, "Começar a ler"],
+    ["terminar, com conclusão antiga", porVolume("12", { conclusao: "01/02/2020", conclusaoPessoal: "2025-01-02" }), "Terminei"],
+  ];
+  for (const [nome, obra, passo] of casos) {
+    for (const nosDetalhes of [false, true]) {
+      await t.test(`${nome}, ${nosDetalhes ? "nos detalhes" : "no cartão"}`, () => {
+        const { tela, atual, tocar, desfazer } = abrirObra(obra, nosDetalhes);
+        const original = structuredClone(atual());
+        tocar(passo);
+        assert.notDeepEqual(atual(), original);
+        desfazer();
+        assert.deepEqual(atual(), original);
+        assert.deepEqual([tela.aviso, tela.desfazer], ["Passo desfeito.", null]);
+      });
+    }
+  }
+});
+
+test("Desfazer não apaga o que mudou depois nem o que não é da leitura", async (t) => {
+  await t.test("progresso mudou em outra aba", () => {
+    const { tela, atual, tocar, desfazer } = abrirObra(porVolume("2"));
+    tocar("+1 volume");
+    atual().progresso = { unidade: "volume", valor: "9" };
+    desfazer();
+    assert.equal(atual().progresso?.valor, "9");
+    assert.equal(tela.aviso, "A leitura mudou depois deste passo. Nada foi desfeito.");
+  });
+  await t.test("uma conferência feita depois é mantida", () => {
+    const { atual, tocar, desfazer } = abrirObra(porVolume("2"));
+    tocar("+1 volume");
+    atual().conferencia = conferida(true);
+    desfazer();
+    assert.deepEqual([atual().progresso?.valor, atual().conferencia], ["2", conferida(true)]);
+  });
+  await t.test("falha ao salvar mantém o passo", () => {
+    const { tela, atual, tocar, desfazer } = abrirObra(porVolume("2"));
+    tocar("+1 volume");
+    tela.falha = true;
+    desfazer();
+    assert.deepEqual([atual().progresso?.valor, tela.aviso], ["3", "Não foi possível salvar. Os dados anteriores foram mantidos."]);
+  });
+});
+
+test("um botão de tela desatualizada não grava por cima", async (t) => {
+  /** @type {[string, Obra, Obra, string][]} botão, obra na tela, obra já salva por outra aba e aviso */
+  const casos = [
+    ["+1 volume", porVolume("2"), porVolume("5"), "O progresso mudou. Abra o editor para atualizar."],
+    ["+1 capítulo", { titulo: "Ensaio", situacao: "Lendo" }, porVolume("5"), "O progresso mudou. Abra o editor para atualizar."],
+    ["+1 volume", porVolume("2"), porVolume("2", { totaisParaCalculo: { volume: manual(2) } }), "O progresso já alcançou o total informado."],
+    ["Terminei", porVolume("12"), porVolume("12", { situacaoPessoal: "Próximos" }), "A situação mudou em outra aba. Reabra a página para atualizar."],
+    ["Começar a ler", porVolume("2", { situacao: "Próximos" }), porVolume("2", { situacao: "Já li" }), "A situação mudou em outra aba. Reabra a página para atualizar."],
+  ];
+  for (const [passo, naTela, salva, aviso] of casos) {
+    await t.test(`${passo}: ${aviso}`, () => {
+      const { pagina, tela } = abrirObra(salva);
+      const antes = structuredClone(tela.salva);
+      const botao = pagina.criarPassos({ id: "a", ...naTela }).find((/** @type {any} */ item) => item.texto === passo);
+      botao.acao({ currentTarget: { closest: () => pagina.detalhesObra } });
+      assert.deepEqual([tela.salva, tela.aviso], [antes, aviso]);
+    });
+  }
+});
+
+test("a data é a do aparelho, mesmo perto da meia-noite", () => {
+  assert.equal(app.dataDeHoje(new Date(2026, 11, 23, 23, 59)), "2026-12-23");
+  assert.equal(app.dataDeHoje(new Date(2026, 0, 2, 0, 1)), "2026-01-02");
+});
+
+test("a conclusão de \"Terminei\" só vale com a obra em Lido", () => {
+  const obra = porVolume("12", { situacao: "Já li", conclusao: "01/02/2020" });
+  assert.equal(app.dataConclusao(obra), "2020-02-01");
+  assert.equal(app.dataConclusao({ ...obra, conclusaoPessoal: "2026-12-23" }), "2026-12-23");
+  assert.equal(app.dataConclusao({ ...obra, conclusaoPessoal: "2026-12-23", situacaoPessoal: "Lendo" }), "2020-02-01");
+});
+
+test("a data de conclusão passa pelo backup, e um valor estragado é recusado", () => {
+  const lerCom = (/** @type {unknown} */ conclusaoPessoal) => app.lerBackup(JSON.stringify({
+    formato: "manga-backlog:backup", versao: 1, colecao: { versao: 2, arquivo: "", mangas: [porVolume("2", { id: "a", conclusaoPessoal })] },
+  })).mangas[0].conclusaoPessoal;
+  assert.equal(lerCom("2026-12-23"), "2026-12-23");
+  assert.equal(lerCom(null), null);
+  assert.throws(() => lerCom(20261223), /dados de leitura inválidos/);
+});
+
+test("Continuar lendo mostra as obras em leitura e, por um instante, a que acabou de ser terminada", () => {
+  const pagina = carregarApp();
+  /** @type {any[]} */
+  let cartoes = [];
+  const criarElemento = () => ({ dataset: {}, itens: /** @type {any[]} */ ([]), setAttribute() {}, append(/** @type {any[]} */ ...itens) { this.itens.push(...itens); } });
+  Object.assign(pagina, {
+    catalogoEditavel: true, continuarLendo: {}, document: { createElement: criarElemento },
+    catalogo: [porVolume("2", { id: "a" }), porVolume("12", { id: "b", situacaoPessoal: "Já li" }), porVolume("1", { id: "c", situacao: "Próximos" })],
+    leiturasAtuais: { replaceChildren: (/** @type {any[]} */ ...itens) => { cartoes = itens; } },
+    atualizarFundo() {}, preencherCartao() {}, miniaturaDaObra() {}, criarBotao: (/** @type {string} */ texto) => ({ texto }),
+  });
+  const mostrados = () => cartoes.map(({ dataset, itens }) => [dataset.id, itens[2].itens.map((/** @type {any} */ botao) => botao.texto).join()]);
+  pagina.mostrarLeiturasAtuais("b");
+  assert.deepEqual(mostrados(), [["a", "Editar progresso"], ["b", ""]], "Obra terminada não tem editor de progresso.");
+  pagina.mostrarLeiturasAtuais();
+  assert.deepEqual(mostrados(), [["a", "Editar progresso"]]);
+});
+
+test("detalhes abertos por Continuar lendo ficam em janela também no computador", async (t) => {
+  /** @type {[string, boolean, boolean, boolean][]} nome, tela compacta, aberto pelo cartão e janela esperada */
+  const casos = [
+    ["computador, pelo cartão", false, true, true], ["computador, pelo catálogo", false, false, false],
+    ["celular, pelo cartão", true, true, true], ["celular, pelo catálogo", true, false, true],
+  ];
+  for (const [nome, compacta, abertosPelaLeitura, janela] of casos) {
+    await t.test(nome, () => {
+      const pagina = carregarApp();
+      const criarLugar = () => ({ hidden: true, open: false, conteudo: null, append(/** @type {any} */ item) { this.conteudo = item; }, showModal() { this.open = true; }, close() { this.open = false; } });
+      const [detalhesDesktop, detalhesCelular, detalhesObra] = [criarLugar(), criarLugar(), {}];
+      Object.assign(pagina, { obraAberta: {}, telaCompacta: { matches: compacta }, abertosPelaLeitura, detalhesDesktop, detalhesCelular, detalhesObra });
+      pagina.posicionarDetalhes();
+      assert.deepEqual([detalhesCelular.open, detalhesDesktop.hidden], [janela, janela]);
+      assert.equal((janela ? detalhesCelular : detalhesDesktop).conteudo, detalhesObra);
+    });
+  }
 });
 
 test("CA-05: coleções e backups das versões 1 e 2 continuam aceitos", async (t) => {

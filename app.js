@@ -51,6 +51,8 @@ const publicacoes = {
   hiatus: { rotulo: "Em hiato", valor: "Hiatus", aliases: ["hiatus", "on hiatus", "em hiato"] },
 };
 const formatoBackup = "manga-backlog:backup";
+// O que um passo da leitura altera, e que "Desfazer" devolve.
+const camposDaLeitura = ["progresso", "situacaoPessoal", "inicioPessoal", "conclusaoPessoal"];
 const unidadesProgresso = ["capitulo", "volume"];
 const enderecoLocal = "http://127.0.0.1:43295";
 const pastaPublicada = "/manga-backlog/";
@@ -70,6 +72,7 @@ let catalogo = [];
 let catalogoEditavel = false;
 let obraAberta = null;
 let origemDetalhes = null;
+let abertosPelaLeitura = false;
 const capasIndisponiveis = new Map();
 const cadastroAssistido = configurarCadastroAssistido();
 configurarBackup();
@@ -204,7 +207,7 @@ function validarColecao(colecao) {
     throw new Error("Formato de coleção inválido.");
   }
   const ids = new Set();
-  const camposTexto = ["generos", "publicacao", "volumes", "capitulos", "tempo", "inicio", "conclusao", "inicioPessoal"];
+  const camposTexto = ["generos", "publicacao", "volumes", "capitulos", "tempo", "inicio", "conclusao", "inicioPessoal", "conclusaoPessoal"];
   for (const [indice, manga] of colecao.mangas.entries()) {
     const titulo = typeof manga?.titulo === "string" ? manga.titulo.trim().slice(0, 160) : "";
     const falha = (motivo) => new Error(titulo ? `Obra ${indice + 1} («${titulo}»): ${motivo}` : `Obra ${indice + 1}: ${motivo}`);
@@ -1527,9 +1530,10 @@ function atualizarFundo() {
   }));
 }
 
-function mostrarLeiturasAtuais() {
+/** @param {string | null} [terminada] id da obra que acabou de sair de "Lendo": o cartão dela fica para mostrar o aviso e "Desfazer" */
+function mostrarLeiturasAtuais(terminada = null) {
   atualizarFundo();
-  const lendo = catalogoEditavel ? catalogo.filter((manga) => situacaoAtual(manga) === "Lendo") : [];
+  const lendo = catalogoEditavel ? catalogo.filter((manga) => situacaoAtual(manga) === "Lendo" || manga.id === terminada) : [];
   continuarLendo.hidden = !lendo.length;
   leiturasAtuais.replaceChildren(...lendo.map((manga) => {
     const item = document.createElement("li");
@@ -1537,9 +1541,11 @@ function mostrarLeiturasAtuais() {
     item.dataset.id = manga.id;
     const abrir = criarBotao(manga.titulo, () => abrirDetalhes(manga, abrir), "titulo-entrada");
     const ficha = criarTexto("div", "", "ficha-leitura");
-    ficha.append(criarBotao("Editar progresso", (evento) => {
-      abrirEditorProgresso(manga, evento.currentTarget).valor.focus();
-    }, "editar-atalho"));
+    if (situacaoAtual(manga) !== "Já li") {
+      ficha.append(criarBotao("Editar progresso", (evento) => {
+        abrirEditorProgresso(manga, evento.currentTarget).valor.focus();
+      }, "editar-atalho"));
+    }
     const estado = criarTexto("p", "", "estado-leitura");
     estado.setAttribute("role", "status");
     item.append(miniaturaDaObra(manga), abrir, ficha, estado);
@@ -1554,15 +1560,14 @@ function mostrarLeiturasAtuais() {
  */
 function preencherCartao(item, manga) {
   for (const antigo of item.querySelectorAll(".resumo-progresso, progress, .restante-atual")) antigo.remove();
-  const editar = item.querySelector(".editar-atalho");
-  let rapido = item.querySelector("[data-avanco]");
-  if (!rapido || rapido !== document.activeElement) {
-    rapido?.remove();
-    rapido = criarAvancoRapido(manga);
-    if (rapido) editar.before(rapido);
+  const ficha = item.querySelector(".ficha-leitura");
+  const passos = [...ficha.querySelectorAll("[data-passo]")];
+  if (!passos.includes(document.activeElement)) {
+    for (const passo of passos) passo.remove();
+    ficha.prepend(...criarPassos(manga));
   }
   const barra = barraProgresso(dadosDeProgresso(manga).percentual);
-  (rapido ?? editar).before(resumoProgresso(manga, false), ...(barra ? [barra] : []));
+  ficha.prepend(resumoProgresso(manga, false), ...(barra ? [barra] : []));
   const restante = criarRestanteDaLeitura(manga);
   if (restante) item.append(restante);
 }
@@ -1603,53 +1608,164 @@ function criarBotao(texto, acao, classe) {
 }
 
 /**
- * Botão "+1" do cartão e dos detalhes. O aviso aparece no lugar em que o botão foi usado.
- * @param {Record<string, any>} manga @returns {HTMLButtonElement | null} nulo quando não há próxima unidade inteira
+ * O que a coleção e a conferência dizem da publicação. Se discordam, valem as duas respostas, e a pessoa escolhe.
+ * @param {Record<string, any>} manga @returns {{podeCrescer: boolean, podeTerminar: boolean}}
  */
-function criarAvancoRapido(manga) {
-  const { progresso } = manga;
-  if (!progresso || situacaoAtual(manga) === "Já li" || !Number.isSafeInteger(Number(progresso.valor))) return null;
-  const dados = dadosDeProgresso(manga);
-  if (Number(progresso.valor) >= Number.MAX_SAFE_INTEGER || (dados.total !== null && Number(progresso.valor) >= dados.total)) return null;
+function publicacaoParaLeitura(manga) {
+  const naColecao = ["ongoing", "hiatus"].includes(classificarPublicacao(manga.publicacao));
+  const completa = manga.conferencia?.contagens.completa;
+  return { podeCrescer: naColecao || completa === false, podeTerminar: !naColecao || completa === true };
+}
 
-  const botao = criarBotao(progresso.unidade === "capitulo" ? "+1 capítulo" : "+1 volume", (evento) => {
-    try {
-      const obra = editarObraSalva(manga.id, (atual) => {
-        const recente = atual.progresso;
-        if (situacaoAtual(atual) === "Já li" || recente?.unidade !== progresso.unidade || recente.valor !== progresso.valor) {
-          throw new Error("O progresso mudou. Abra o editor para atualizar.");
-        }
-        const { total } = dadosDeProgresso(atual);
-        const proximo = Number(recente.valor) + 1;
-        if (total !== null && proximo > total) throw new Error("O progresso já alcançou o total informado.");
-        atual.progresso = { ...recente, valor: String(proximo) };
-      });
-      const foiNosDetalhes = detalhesObra.contains(evento.currentTarget);
-      atualizarObraVisivel(obra);
-      if (obraAberta?.id === obra.id) renderizarDetalhes();
-      if (foiNosDetalhes) {
-        (detalhesObra.querySelector("[data-avanco]") ?? detalhesObra.querySelector("summary, h2")).focus({ preventScroll: true });
-        detalhesObra.querySelector("[data-estado-detalhes]").textContent = "Progresso salvo.";
+/**
+ * Unidades do "+1": a registrada ou, no começo da leitura, as duas. Só a obra que ainda pode crescer passa do total.
+ * @param {Record<string, any>} manga @returns {string[]} vazia quando não há próxima unidade inteira
+ */
+function unidadesParaAvancar(manga) {
+  const { progresso } = manga;
+  const situacao = situacaoAtual(manga);
+  if (situacao === "Já li") return [];
+  if (!progresso) return situacao === "Lendo" ? unidadesProgresso : [];
+  const lido = Number(progresso.valor);
+  const { total } = dadosDeProgresso(manga);
+  if (!Number.isSafeInteger(lido) || lido >= Number.MAX_SAFE_INTEGER) return [];
+  return total === null || lido < total || publicacaoParaLeitura(manga).podeCrescer ? [progresso.unidade] : [];
+}
+
+/**
+ * Próximos passos da leitura. O azul fica no "+1" e, sem ele, no passo que sobra.
+ * @param {Record<string, any>} manga
+ * @param {boolean} [nosDetalhes] neles, "Terminei" não espera o total, que pode ser desconhecido
+ * @returns {HTMLButtonElement[]}
+ */
+function criarPassos(manga, nosDetalhes = false) {
+  const situacao = situacaoAtual(manga);
+  if (situacao === "Já li") return [];
+  const unidades = unidadesParaAvancar(manga);
+  const passos = unidades.map((unidade) => criarAvanco(manga, unidade));
+  const classe = unidades.length ? "" : "passo-principal";
+  if (situacao !== "Lendo") return [...passos, criarComeco(manga, classe)];
+  const { total } = dadosDeProgresso(manga);
+  const chegouAoTotal = total !== null && Number(manga.progresso.valor) >= total;
+  if (publicacaoParaLeitura(manga).podeTerminar && (nosDetalhes || chegouAoTotal)) passos.push(criarFim(manga, classe));
+  return passos;
+}
+
+/** @param {Record<string, any>} manga @param {string} unidade @returns {HTMLButtonElement} botão "+1" */
+function criarAvanco(manga, unidade) {
+  const { progresso } = manga;
+  const botao = criarBotao(unidade === "capitulo" ? "+1 capítulo" : "+1 volume", (evento) => {
+    if (!progresso && toqueRepetido(evento)) return;
+    registrarPasso(manga, evento, (atual) => {
+      const recente = atual.progresso;
+      if (situacaoAtual(atual) === "Já li" || recente?.unidade !== progresso?.unidade || recente?.valor !== progresso?.valor) {
+        throw new Error("O progresso mudou. Abra o editor para atualizar.");
       }
-      const cartao = foiNosDetalhes ? null : [...leiturasAtuais.children].find((item) => item.dataset.id === manga.id);
-      mensagemLeitura.textContent = cartao ? "" : "Progresso salvo: " + manga.titulo + ".";
-      if (cartao) {
-        const estado = cartao.querySelector(".estado-leitura");
-        const foco = cartao.querySelector("[data-avanco]") ?? cartao.querySelector("button");
-        estado.textContent = "Progresso salvo.";
-        // O cartão foi refeito, então o leitor de tela recebe o aviso junto com o foco.
-        foco.ariaDescribedByElements = [estado];
-        foco.focus({ preventScroll: true });
-      }
-    } catch (falha) {
-      const aviso = evento.currentTarget.closest(".leitura-atual")?.querySelector(".estado-leitura")
-        ?? detalhesObra.querySelector("[data-estado-detalhes]");
-      mensagemLeitura.textContent = "";
-      aviso.textContent = falha.message;
-    }
-  }, "avanco-rapido");
-  botao.dataset.avanco = "";
+      if (recente && !unidadesParaAvancar(atual).length) throw new Error("O progresso já alcançou o total informado.");
+      atual.progresso = { ...recente, unidade, valor: String(Number(recente?.valor ?? 0) + 1) };
+    }, () => "Progresso salvo.");
+  }, "passo-principal");
+  botao.dataset.passo = "avancar";
   return botao;
+}
+
+/** @param {Record<string, any>} manga @param {string} classe @returns {HTMLButtonElement} uma data de início já registrada é mantida */
+function criarComeco(manga, classe) {
+  const botao = criarBotao("Começar a ler", (evento) => registrarPasso(manga, evento, (atual) => {
+    conferirSituacao(atual, manga);
+    atual.situacaoPessoal = "Lendo";
+    if (!dataInicio(atual)) atual.inicioPessoal = dataDeHoje();
+  }, (obra) => `Lendo desde ${exibirData(dataInicio(obra))}.`), classe);
+  botao.dataset.passo = "comecar";
+  return botao;
+}
+
+/** @param {Record<string, any>} manga @param {string} classe @returns {HTMLButtonElement} */
+function criarFim(manga, classe) {
+  const botao = criarBotao("Terminei", (evento) => {
+    if (toqueRepetido(evento)) return;
+    registrarPasso(manga, evento, (atual) => {
+      conferirSituacao(atual, manga);
+      atual.situacaoPessoal = "Já li";
+      atual.conclusaoPessoal = dataDeHoje();
+    }, (obra) => `Lido em ${exibirData(dataConclusao(obra))}.`);
+  }, classe);
+  botao.dataset.passo = "terminar";
+  return botao;
+}
+
+/**
+ * "Terminei" aparece onde estava o "+1", e o primeiro "+1", onde estava "Começar a ler". Quem toca várias vezes seguidas
+ * não quis o botão novo.
+ * @param {MouseEvent} evento @returns {boolean}
+ */
+function toqueRepetido(evento) {
+  return evento.detail > 1;
+}
+
+/** Recusa o passo de uma tela desatualizada. @param {Record<string, any>} atual obra salva @param {Record<string, any>} manga obra da tela */
+function conferirSituacao(atual, manga) {
+  if (situacaoAtual(atual) !== situacaoAtual(manga)) throw new Error("A situação mudou em outra aba. Reabra a página para atualizar.");
+}
+
+/** @param {Record<string, any>} obra @returns {Record<string, any>} só os campos que ela tem, para "Desfazer" devolver também a ausência */
+function copiarLeitura(obra) {
+  return Object.fromEntries(camposDaLeitura.filter((campo) => Object.hasOwn(obra, campo)).map((campo) => [campo, obra[campo]]));
+}
+
+/**
+ * Grava um passo da leitura e avisa no lugar em que o botão foi usado, com "Desfazer" enquanto o aviso estiver à vista.
+ * @param {Record<string, any>} manga @param {Event} evento clique no botão do passo
+ * @param {(atual: Record<string, any>) => void} editar altera a obra salva ou lança o motivo da recusa
+ * @param {(obra: Record<string, any>) => string} descrever aviso depois de salvar
+ * @param {boolean} [podeDesfazer]
+ */
+function registrarPasso(manga, evento, editar, descrever, podeDesfazer = true) {
+  const botao = evento.currentTarget;
+  try {
+    /** @type {Record<string, any>} */
+    let antes = {};
+    const obra = editarObraSalva(manga.id, (atual) => {
+      antes = copiarLeitura(atual);
+      editar(atual);
+    });
+    const aviso = descrever(obra);
+    const nosDetalhes = detalhesObra.contains(botao);
+    atualizarObraVisivel(obra, !nosDetalhes && situacaoAtual(obra) === "Já li");
+    if (obraAberta?.id === obra.id) renderizarDetalhes();
+    const cartao = nosDetalhes ? null : [...leiturasAtuais.children].find((item) => item.dataset.id === manga.id);
+    mensagemLeitura.textContent = cartao ? "" : `${aviso.replace(/\.$/, "")}: ${manga.titulo}.`;
+    const lugar = nosDetalhes ? detalhesObra : cartao;
+    if (!lugar) return;
+    const estado = lugar.querySelector(".estado-leitura, [data-estado-detalhes]");
+    estado.textContent = aviso;
+    if (podeDesfazer) estado.append(" ", criarDesfazer(obra, antes));
+    // O lugar foi refeito, então o leitor de tela recebe o aviso junto com o foco. "Terminei" não o recebe: um toque a mais concluiria a obra.
+    const foco = lugar.querySelector("[data-passo=avancar]") ?? lugar.querySelector(nosDetalhes ? "h2" : "button");
+    foco.ariaDescribedByElements = [estado];
+    foco.focus({ preventScroll: true });
+  } catch (falha) {
+    const aviso = botao.closest(".leitura-atual")?.querySelector(".estado-leitura")
+      ?? detalhesObra.querySelector("[data-estado-detalhes]");
+    mensagemLeitura.textContent = "";
+    aviso.textContent = falha.message;
+  }
+}
+
+/**
+ * @param {Record<string, any>} obra como o passo a gravou @param {Record<string, any>} antes leitura anterior ao passo
+ * @returns {HTMLButtonElement} volta só esse passo, e só se nada mudou depois dele
+ */
+function criarDesfazer(obra, antes) {
+  const depois = JSON.stringify(copiarLeitura(obra));
+  return criarBotao("Desfazer", (evento) => {
+    if (toqueRepetido(evento)) return;
+    registrarPasso(obra, evento, (atual) => {
+      if (JSON.stringify(copiarLeitura(atual)) !== depois) throw new Error("A leitura mudou depois deste passo. Nada foi desfeito.");
+      for (const campo of camposDaLeitura) delete atual[campo];
+      Object.assign(atual, antes);
+    }, () => "Passo desfeito.", false);
+  }, "desfazer");
 }
 
 function editarObraSalva(id, editar) {
@@ -1665,7 +1781,8 @@ function editarObraSalva(id, editar) {
   return obra;
 }
 
-function atualizarObraVisivel(obra) {
+/** @param {Record<string, any>} obra já gravada @param {boolean} [manterCartao] quando ela acabou de sair de "Continuar lendo" por um botão do cartão */
+function atualizarObraVisivel(obra, manterCartao = false) {
   catalogo = catalogo.map((item) => item.id === obra.id ? obra : item);
   if (obraAberta?.id === obra.id) obraAberta = obra;
   const entrada = [...titulos.children].find((item) => item.dataset.id === obra.id);
@@ -1679,7 +1796,7 @@ function atualizarObraVisivel(obra) {
   seletorDeCapa.atualizarPendencias();
   conferidor.atualizar();
   const origemLeitura = origemDetalhes?.closest(".leitura-atual")?.dataset.id;
-  mostrarLeiturasAtuais();
+  mostrarLeiturasAtuais(manterCartao ? obra.id : null);
   if (origemLeitura) {
     const leituraAtual = [...leiturasAtuais.children].find((item) => item.dataset.id === origemLeitura);
     origemDetalhes = leituraAtual?.querySelector(".titulo-entrada") ?? [...titulos.children]
@@ -1690,6 +1807,7 @@ function atualizarObraVisivel(obra) {
 function abrirDetalhes(manga, origem) {
   obraAberta = manga;
   origemDetalhes = origem;
+  abertosPelaLeitura = !!origem.closest(".leitura-atual");
   for (const entrada of titulos.children) {
     entrada.firstElementChild.setAttribute("aria-expanded", String(catalogoEditavel ? entrada.dataset.id === manga.id : entrada.contains(origem)));
   }
@@ -1698,10 +1816,12 @@ function abrirDetalhes(manga, origem) {
   detalhesObra.querySelector("h2").focus({ preventScroll: true });
 }
 
+/** "Continuar lendo" fica longe do painel lateral; por isso abre os detalhes em janela também no computador, sem rolar a página. */
 function posicionarDetalhes() {
-  detalhesDesktop.hidden = !obraAberta || telaCompacta.matches;
+  const emJanela = telaCompacta.matches || abertosPelaLeitura;
+  detalhesDesktop.hidden = !obraAberta || emJanela;
   if (!obraAberta) return;
-  if (telaCompacta.matches) {
+  if (emJanela) {
     detalhesCelular.append(detalhesObra);
     if (!detalhesCelular.open) detalhesCelular.showModal();
   } else {
@@ -1731,7 +1851,7 @@ function renderizarDetalhes() {
   const titulo = criarTexto("h2", manga.titulo);
   titulo.id = "titulo-detalhes";
   titulo.tabIndex = -1;
-  const voltar = criarBotao("Voltar ao catálogo", () => fecharDetalhes(), "voltar-detalhes");
+  const voltar = criarBotao(abertosPelaLeitura ? "Voltar às leituras" : "Voltar ao catálogo", () => fecharDetalhes(), "voltar-detalhes");
   const ficha = criarTexto("div", "", "ficha-manga");
   const indicadores = {
     leitura: criarTexto("div", "", "restante-leitura"),
@@ -1744,17 +1864,17 @@ function renderizarDetalhes() {
   leitor.append(titulo, seloLeitura(manga), indicadores.leitura, indicadores.tempo);
   ficha.append(miniaturaDaObra(manga), leitor);
   cabecalho.append(voltar, ficha);
-  detalhesObra.replaceChildren(cabecalho, estado);
+  const passos = criarTexto("div", "", "acoes-dialogo passos-detalhes");
+  if (catalogoEditavel) passos.append(...criarPassos(manga, true));
+  // O aviso vem depois dos botões, para não empurrar o "+1" entre um toque e outro.
+  detalhesObra.replaceChildren(cabecalho, passos, estado);
   mostrarRestante(manga, indicadores);
 
   if (catalogoEditavel) {
-    const acoes = criarTexto("div", "", "acoes-dialogo avanco-detalhes");
-    const rapido = criarAvancoRapido(manga);
-    if (rapido) acoes.append(rapido);
     if (situacaoAtual(manga) !== "Já li") {
       const editor = document.createElement("details");
       editor.append(criarTexto("summary", "Editar progresso"), criarEditorProgresso(manga));
-      detalhesObra.append(acoes, editor);
+      detalhesObra.append(editor);
     }
     detalhesObra.append(criarEditorLeitura(manga));
   }
@@ -1792,7 +1912,7 @@ function criarDadosDaObra(manga) {
     ["Publicação", publicacao], ...linhasDasContagens(manga),
     ["Gênero", manga.generos], ["Tempo total estimado", manga.tempo],
     ["Início da leitura", dataInicio(manga) && exibirData(dataInicio(manga))],
-    ["Conclusão", dataIso(manga.conclusao) && exibirData(dataIso(manga.conclusao))],
+    ["Conclusão", dataConclusao(manga) && exibirData(dataConclusao(manga))],
   ].filter(([, valor]) => valor);
   const notas = [["Nota de início da V2", manga.inicio], ["Nota de conclusão da V2", manga.conclusao]]
     .filter(([, valor]) => typeof valor === "string" && valor.trim() && !dataIso(valor));
@@ -1935,11 +2055,8 @@ function atualizarTotaisNosDetalhes(manga) {
   mostrarRestante(manga, {
     leitura: detalhesObra.querySelector(".restante-leitura"), tempo: detalhesObra.querySelector(".tempo-restante"),
   });
-  const avanco = detalhesObra.querySelector(".avanco-detalhes");
-  if (avanco && !avanco.contains(document.activeElement)) {
-    const rapido = criarAvancoRapido(manga);
-    avanco.replaceChildren(...(rapido ? [rapido] : []));
-  }
+  const passos = detalhesObra.querySelector(".passos-detalhes");
+  if (catalogoEditavel && !passos.contains(document.activeElement)) passos.replaceChildren(...criarPassos(manga, true));
   const dados = detalhesObra.querySelector(".dados-obra");
   const emFoco = dados.contains(document.activeElement) ? document.activeElement : null;
   const novos = criarDadosDaObra(manga);
@@ -1963,6 +2080,16 @@ function dataIso(valor) {
 
 function dataInicio(manga) {
   return dataIso(Object.hasOwn(manga, "inicioPessoal") ? manga.inicioPessoal : manga.inicio);
+}
+
+/** @param {Record<string, any>} manga @returns {string} a de "Terminei" só vale com a obra em "Lido"; fora disso, a da planilha */
+function dataConclusao(manga) {
+  return (situacaoAtual(manga) === "Já li" && dataIso(manga.conclusaoPessoal)) || dataIso(manga.conclusao);
+}
+
+/** @param {Date} [agora] @returns {string} data em ISO no fuso do aparelho; à noite, no Brasil, toISOString já daria a de amanhã */
+function dataDeHoje(agora = new Date()) {
+  return [agora.getFullYear(), agora.getMonth() + 1, agora.getDate()].map((parte) => String(parte).padStart(2, "0")).join("-");
 }
 
 function exibirData(iso) {
@@ -2110,6 +2237,8 @@ function criarEditorProgresso(manga) {
     atual.textContent = rotuloRegistroProgresso(registro.progresso);
     atualizarObraVisivel(registro);
     atualizarTotaisNosDetalhes(registro);
+    // Um "Desfazer" anterior já não vale para este progresso.
+    detalhesObra.querySelector("[data-estado-detalhes]").textContent = "";
     aviso.textContent = salvarTotal
       ? (novoTotal ? "Total para cálculo salvo." : "Total manual removido.")
       : "Progresso salvo.";
