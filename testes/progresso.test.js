@@ -47,7 +47,7 @@ const funcoes = codigoApp.match(/^(?:async )?function \w+\([\s\S]*?^}/gm) ?? [];
 
 /** @returns {Record<string, any>} ambiente novo, com os dois arquivos carregados em separado, como na página */
 function carregarApp() {
-  const contexto = createContext({ crypto });
+  const contexto = createContext({ crypto, performance, ultimoToque: 0 });
   runInContext(codigoContagens, contexto);
   runInContext([...constantes, ...funcoes].join("\n"), contexto);
   return contexto;
@@ -260,9 +260,10 @@ function avancar({ nosDetalhes = false, falha = false, cartaoSumiu = false } = {
     lerColecaoSalva: () => structuredClone(salva),
     gravarColecao: (/** @type {typeof salva} */ colecao) => { if (falha) throw new Error("cheio"); return salva = colecao; },
     atualizarObraVisivel: () => { pagina.leiturasAtuais.children = cartaoSumiu ? [] : [refeito]; },
-    criarBotao: (/** @type {string} */ _texto, /** @type {Function} */ acao) => ({ acao, dataset: {} }),
+    criarBotao: (/** @type {string} */ _texto, /** @type {Function} */ acao) => ({ acao, dataset: {}, closest: () => (nosDetalhes ? null : antigo) }),
   });
-  pagina.criarPassos(obra, nosDetalhes)[0].acao({ currentTarget: { closest: () => (nosDetalhes ? null : antigo) } });
+  const maisUm = pagina.criarPassos(obra, nosDetalhes)[0];
+  maisUm.acao({ currentTarget: maisUm });
   return {
     valor: salva.mangas[0].progresso?.valor, noCartaoAntigo: antigo.estado.textContent, noCartao: refeito.estado.textContent,
     nosDetalhes: detalhes.estado.textContent, noCatalogo: pagina.mensagemLeitura.textContent, refeito, detalhes,
@@ -295,15 +296,17 @@ test("aviso do \"+1\" aparece onde o botão foi usado", async (t) => {
 });
 
 /**
- * Página simulada para uma obra, com o salvamento do próprio app. Os botões guardam o texto, a classe e a ação.
+ * Página simulada para uma obra, com o salvamento do próprio app. Os botões guardam o texto, a classe e a ação, e ficam na
+ * tela até o próximo desenho, como na página; o relógio só anda com os toques.
  * @param {Obra} obra @param {boolean} [nosDetalhes]
  */
 function abrirObra(obra, nosDetalhes = false) {
   const pagina = carregarApp();
   const tela = {
-    salva: { versao: 2, arquivo: "", mangas: [{ id: "a", ...obra }] }, falha: false, aviso: "", cartaoMantido: false,
-    /** @type {any} */ desfazer: null,
+    salva: { versao: 2, arquivo: "", mangas: [{ id: "a", ...obra }] }, falha: false, aviso: "", peloCartao: false, relogio: 10_000,
+    /** @type {any[]} */ passos: [], /** @type {any} */ desfazer: null, /** @type {any} */ foco: null,
   };
+  const desenhar = () => { tela.passos = [...pagina.criarPassos(tela.salva.mangas[0], nosDetalhes)]; };
   const estado = {
     set textContent(/** @type {string} */ texto) { tela.aviso = texto; tela.desfazer = null; },
     append: (/** @type {any[]} */ ...itens) => { tela.desfazer = itens.at(-1); },
@@ -313,24 +316,28 @@ function abrirObra(obra, nosDetalhes = false) {
     querySelector: (/** @type {string} */ seletor) => (/estado/.test(seletor) ? estado : { focus() {} }),
   };
   Object.assign(pagina, {
-    obraAberta: null, mensagemLeitura: {}, leiturasAtuais: { children: [lugar] }, detalhesObra: lugar,
+    obraAberta: null, mensagemLeitura: {}, leiturasAtuais: { children: [lugar] }, detalhesObra: lugar, performance: { now: () => tela.relogio },
     lerColecaoSalva: () => structuredClone(tela.salva),
     gravarColecao: (/** @type {typeof tela.salva} */ colecao) => {
       if (tela.falha) throw new Error("cheio");
       return tela.salva = structuredClone(pagina.validarColecao(colecao));
     },
-    atualizarObraVisivel: (/** @type {Obra} */ _obra, /** @type {boolean} */ manter) => { tela.cartaoMantido = manter; },
-    criarBotao: (/** @type {string} */ texto, /** @type {Function} */ acao, /** @type {string} */ classe) => ({ texto, acao, classe, dataset: {} }),
+    atualizarObraVisivel: (/** @type {Obra} */ _obra, /** @type {boolean} */ peloCartao) => { tela.peloCartao = peloCartao; desenhar(); },
+    criarBotao: (/** @type {string} */ texto, /** @type {Function} */ acao, /** @type {string} */ classe) => {
+      const botao = { texto, acao, classe, dataset: {}, closest: () => (nosDetalhes ? null : lugar), focus: () => { tela.foco = botao; } };
+      return botao;
+    },
   });
-  const evento = { detail: 1, currentTarget: { closest: () => (nosDetalhes ? null : lugar) } };
+  /** @param {any} botao @param {number} espera milissegundos desde o toque anterior */
+  const clicar = (botao, espera) => botao.acao({ currentTarget: botao, timeStamp: tela.relogio += espera });
+  desenhar();
   return {
     pagina, tela, atual: () => tela.salva.mangas[0],
     /** @returns {string[]} botões em ordem; "*" marca os azuis */
-    passos: () => [...pagina.criarPassos(tela.salva.mangas[0], nosDetalhes)]
-      .map(({ texto, classe }) => texto + (classe === "passo-principal" ? "*" : "")),
-    /** @param {string} texto @param {number} [detail] quantos toques seguidos o navegador contou no mesmo ponto */
-    tocar: (texto, detail = 1) => pagina.criarPassos(tela.salva.mangas[0], nosDetalhes).find((/** @type {any} */ passo) => passo.texto === texto).acao({ ...evento, detail }),
-    desfazer: (detail = 1) => tela.desfazer.acao({ ...evento, detail }),
+    passos: () => tela.passos.map(({ texto, classe }) => texto + (classe === "passo-principal" ? "*" : "")),
+    /** @param {string} texto @param {number} [espera] */
+    tocar: (texto, espera = 1000) => clicar(tela.passos.find((passo) => passo.texto === texto), espera),
+    desfazer: (espera = 1000) => clicar(tela.desfazer, espera),
   };
 }
 
@@ -382,36 +389,62 @@ test("começar, avançar e terminar grava a situação, as datas e o progresso",
     ...original, situacaoPessoal: "Já li", inicioPessoal: hoje, conclusaoPessoal: hoje, progresso: { unidade: "volume", valor: "2" },
   });
   assert.equal(tela.aviso, `Lido em ${pagina.exibirData(hoje)}.`);
-  assert.equal(tela.cartaoMantido, true, "O cartão fica, para o aviso e o Desfazer não sumirem com ele.");
+  assert.equal(tela.peloCartao, true, "O cartão fica, para o aviso e o Desfazer não sumirem com ele.");
 });
 
 test("dois toques em Começar a ler não escolhem a unidade sem querer", () => {
   const { atual, tocar } = abrirObra({ titulo: "Ensaio", situacao: "Próximos" });
-  tocar("Começar a ler", 1);
-  tocar("+1 capítulo", 2);
+  tocar("Começar a ler");
+  tocar("+1 capítulo", 200);
   assert.equal(atual().progresso, undefined);
-  tocar("+1 capítulo", 1);
-  tocar("+1 capítulo", 2);
+  tocar("+1 capítulo");
+  tocar("+1 capítulo", 200);
   assert.deepEqual(atual().progresso, { unidade: "capitulo", valor: "2" });
 });
 
 test("toques seguidos no mesmo ponto avançam, mas não terminam nem desfazem sem querer", () => {
   const { atual, tocar, desfazer } = abrirObra(porVolume("10"));
-  tocar("+1 volume", 1);
-  tocar("+1 volume", 2);
-  tocar("Terminei", 3);
+  tocar("+1 volume");
+  tocar("+1 volume", 150);
+  // A pessoa continua tocando por quase 1 segundo depois do último volume.
+  for (let toque = 0; toque < 6; toque += 1) tocar("Terminei", 150);
   assert.deepEqual([atual().progresso?.valor, atual().situacaoPessoal], ["12", undefined]);
-  tocar("Terminei", 1);
-  desfazer(2);
+  tocar("Terminei", 500);
+  desfazer(499);
   assert.equal(atual().situacaoPessoal, "Já li");
-  desfazer(1);
+  desfazer(500);
   assert.equal(atual().situacaoPessoal, undefined);
+});
+
+test("um toque dado antes de o botão aparecer não vale para ele", async (t) => {
+  await t.test("aparelho lento: o toque saiu enquanto a tela era refeita", () => {
+    const { atual, tocar } = abrirObra(porVolume("11"));
+    tocar("+1 volume");
+    tocar("Terminei", -50);
+    assert.equal(atual().situacaoPessoal, undefined);
+  });
+  await t.test("segundo toque de quem acabou de abrir os detalhes", () => {
+    const { atual, tocar } = abrirObra({ titulo: "Ensaio", situacao: "Próximos" }, true);
+    tocar("Começar a ler", 200);
+    assert.equal(atual().situacaoPessoal, undefined);
+    tocar("Começar a ler", 500);
+    assert.equal(atual().situacaoPessoal, "Lendo");
+  });
+  await t.test("se o navegador desalinhar os dois relógios, o botão não fica travado", () => {
+    const { pagina, atual, tocar } = abrirObra(porVolume("11"));
+    pagina.performance = { now: () => 10_000_000 };
+    tocar("+1 volume");
+    tocar("Terminei", 200);
+    assert.equal(atual().situacaoPessoal, undefined, "O intervalo entre os toques continua valendo.");
+    tocar("Terminei");
+    assert.equal(atual().situacaoPessoal, "Já li");
+  });
 });
 
 test("terminar nos detalhes não prende a obra em Continuar lendo", () => {
   const { tela, tocar } = abrirObra(porVolume("12"), true);
   tocar("Terminei");
-  assert.equal(tela.cartaoMantido, false);
+  assert.equal(tela.peloCartao, false);
 });
 
 test("começar a ler mantém uma data de início já registrada", async (t) => {
@@ -472,12 +505,16 @@ test("Desfazer não apaga o que mudou depois nem o que não é da leitura", asyn
     desfazer();
     assert.deepEqual([atual().progresso?.valor, atual().conferencia], ["2", conferida(true)]);
   });
-  await t.test("falha ao salvar mantém o passo", () => {
+  await t.test("falha ao salvar mantém o passo e o botão, para tentar de novo", () => {
     const { tela, atual, tocar, desfazer } = abrirObra(porVolume("2"));
     tocar("+1 volume");
     tela.falha = true;
     desfazer();
     assert.deepEqual([atual().progresso?.valor, tela.aviso], ["3", "Não foi possível salvar. Os dados anteriores foram mantidos."]);
+    assert.equal(tela.foco.texto, "Desfazer");
+    tela.falha = false;
+    desfazer();
+    assert.deepEqual([atual().progresso?.valor, tela.aviso, tela.desfazer], ["2", "Passo desfeito.", null]);
   });
 });
 
@@ -495,7 +532,7 @@ test("um botão de tela desatualizada não grava por cima", async (t) => {
       const { pagina, tela } = abrirObra(salva);
       const antes = structuredClone(tela.salva);
       const botao = pagina.criarPassos({ id: "a", ...naTela }).find((/** @type {any} */ item) => item.texto === passo);
-      botao.acao({ currentTarget: { closest: () => pagina.detalhesObra } });
+      botao.acao({ currentTarget: botao });
       assert.deepEqual([tela.salva, tela.aviso], [antes, aviso]);
     });
   }
@@ -522,22 +559,125 @@ test("a data de conclusão passa pelo backup, e um valor estragado é recusado",
   assert.throws(() => lerCom(20261223), /dados de leitura inválidos/);
 });
 
-test("Continuar lendo mostra as obras em leitura e, por um instante, a que acabou de ser terminada", () => {
+test("o cartão tem editor de progresso, menos o da obra recém-terminada", () => {
   const pagina = carregarApp();
-  /** @type {any[]} */
-  let cartoes = [];
   const criarElemento = () => ({ dataset: {}, itens: /** @type {any[]} */ ([]), setAttribute() {}, append(/** @type {any[]} */ ...itens) { this.itens.push(...itens); } });
   Object.assign(pagina, {
-    catalogoEditavel: true, continuarLendo: {}, document: { createElement: criarElemento },
-    catalogo: [porVolume("2", { id: "a" }), porVolume("12", { id: "b", situacaoPessoal: "Já li" }), porVolume("1", { id: "c", situacao: "Próximos" })],
-    leiturasAtuais: { replaceChildren: (/** @type {any[]} */ ...itens) => { cartoes = itens; } },
-    atualizarFundo() {}, preencherCartao() {}, miniaturaDaObra() {}, criarBotao: (/** @type {string} */ texto) => ({ texto }),
+    document: { createElement: criarElemento }, preencherCartao() {}, miniaturaDaObra() {}, criarBotao: (/** @type {string} */ texto) => ({ texto }),
   });
-  const mostrados = () => cartoes.map(({ dataset, itens }) => [dataset.id, itens[2].itens.map((/** @type {any} */ botao) => botao.texto).join()]);
-  pagina.mostrarLeiturasAtuais("b");
-  assert.deepEqual(mostrados(), [["a", "Editar progresso"], ["b", ""]], "Obra terminada não tem editor de progresso.");
+  const botoes = (/** @type {Obra} */ obra) => pagina.criarCartaoLeitura(obra).itens[2].itens.map((/** @type {any} */ botao) => botao.texto).join();
+  assert.equal(botoes(porVolume("2")), "Editar progresso");
+  assert.equal(botoes(porVolume("12", { situacaoPessoal: "Já li" })), "");
+});
+
+/**
+ * Página simulada com o catálogo e os cartões de "Continuar lendo". O título de cada item diz em que lista ele está.
+ * @param {Obra[]} obras
+ */
+function abrirListas(obras) {
+  const pagina = carregarApp();
+  const criarLista = (/** @type {string} */ onde) => {
+    const lista = {
+      /** @type {any[]} */ children: [],
+      replaceChildren: (/** @type {any[]} */ ...itens) => { lista.children = itens; },
+      criar: (/** @type {Obra} */ obra) => {
+        const titulo = { onde, id: obra.id };
+        const item = {
+          dataset: { id: obra.id }, obra, firstElementChild: titulo, querySelector: () => titulo, contains: (/** @type {any} */ outro) => outro === titulo,
+          replaceWith: (/** @type {any} */ novo) => { lista.children = lista.children.map((atual) => (atual === item ? novo : atual)); },
+        };
+        return item;
+      },
+    };
+    return lista;
+  };
+  const [titulos, leiturasAtuais] = [criarLista("catálogo"), criarLista("cartão")];
+  Object.assign(pagina, {
+    catalogo: obras, catalogoEditavel: true, obraAberta: null, origemDetalhes: null, abertosPelaLeitura: false, continuarLendo: {}, titulos, leiturasAtuais,
+    criarEntradaCatalogo: titulos.criar, criarCartaoLeitura: leiturasAtuais.criar, seletorDeCapa: { atualizarPendencias() {} }, conferidor: { atualizar() {} },
+    atualizarResumo() {}, atualizarCatalogo() {}, atualizarFundo() {},
+  });
+  titulos.replaceChildren(...obras.map(titulos.criar));
   pagina.mostrarLeiturasAtuais();
-  assert.deepEqual(mostrados(), [["a", "Editar progresso"]]);
+  return { pagina, cartoes: () => leiturasAtuais.children, nosCartoes: () => leiturasAtuais.children.map((item) => item.dataset.id).join() };
+}
+
+test("um passo no cartão não tira nenhum outro do lugar", () => {
+  const [a, b, c] = ["a", "b", "c"].map((id) => porVolume("11", { id }));
+  const { pagina, cartoes, nosCartoes } = abrirListas([a, b, c, porVolume("1", { id: "d", situacao: "Próximos" })]);
+  const [primeiro, , terceiro] = cartoes();
+  pagina.atualizarObraVisivel({ ...b, situacaoPessoal: "Já li" }, true);
+  assert.equal(nosCartoes(), "a,b,c", "A obra terminada pelo cartão continua nele.");
+  assert.equal(cartoes()[1].obra.situacaoPessoal, "Já li");
+  assert.ok(cartoes()[0] === primeiro && cartoes()[2] === terceiro, "Os outros guardam o aviso e o Desfazer deles.");
+  pagina.atualizarObraVisivel({ ...c, progresso: { unidade: "volume", valor: "12" } }, true);
+  assert.equal(nosCartoes(), "a,b,c", "Sem isto, um segundo toque no \"+1\" cairia em outra obra.");
+});
+
+test("uma capa preenchida em segundo plano não mexe nos cartões", () => {
+  const [a, b, c] = [porVolume("2", { id: "a" }), porVolume("12", { id: "b" }), porVolume("1", { id: "c", situacao: "Próximos" })];
+  const { pagina, cartoes } = abrirListas([a, b, c]);
+  pagina.atualizarObraVisivel({ ...b, situacaoPessoal: "Já li" }, true);
+  const antes = [...cartoes()];
+  pagina.atualizarObraVisivel({ ...c, capa: "https://covers.openlibrary.org/b/id/1-L.jpg" });
+  assert.ok(cartoes().length === 2 && cartoes().every((cartao, indice) => cartao === antes[indice]));
+});
+
+test("fora do cartão, a obra começada entra em Continuar lendo e a terminada sai", () => {
+  const [a, b, c] = [porVolume("2", { id: "a" }), porVolume("12", { id: "b" }), porVolume("1", { id: "c", situacao: "Próximos" })];
+  const { pagina, nosCartoes } = abrirListas([a, b, c]);
+  assert.equal(nosCartoes(), "a,b");
+  pagina.atualizarObraVisivel({ ...b, situacaoPessoal: "Já li" });
+  assert.equal(nosCartoes(), "a");
+  pagina.atualizarObraVisivel({ ...c, situacaoPessoal: "Lendo" });
+  assert.equal(nosCartoes(), "a,c");
+});
+
+test("ao fechar a janela aberta pelo cartão, o foco volta para ele, mesmo depois de terminar e desfazer", () => {
+  const [a, b] = [porVolume("2", { id: "a" }), porVolume("12", { id: "b" })];
+  const { pagina, cartoes } = abrirListas([a, b]);
+  Object.assign(pagina, { obraAberta: b, abertosPelaLeitura: true, origemDetalhes: cartoes()[1].firstElementChild });
+  pagina.atualizarObraVisivel({ ...b, progresso: { unidade: "volume", valor: "11" } });
+  assert.deepEqual(pagina.origemDetalhes, { onde: "cartão", id: "b" });
+  assert.equal(pagina.origemDetalhes, cartoes()[1].firstElementChild, "O cartão foi refeito; o foco vai para o novo.");
+  pagina.atualizarObraVisivel({ ...b, situacaoPessoal: "Já li" });
+  assert.deepEqual(pagina.origemDetalhes, { onde: "catálogo", id: "b" }, "Sem cartão, resta a obra no catálogo.");
+  pagina.atualizarObraVisivel(b);
+  assert.deepEqual(pagina.origemDetalhes, { onde: "cartão", id: "b" });
+});
+
+test("um total que chega depois troca os passos sem perder o foco nem o toque", async (t) => {
+  /** @param {string[]} antes @param {string[]} depois @param {string} [foco] botão em uso @returns {{passos: any[], antigos: any[], focado: string}} */
+  const atualizar = (antes, depois, foco) => {
+    const pagina = carregarApp();
+    /** @type {{passos: any[], antigos: any[], focado: string}} */
+    const tela = { passos: [], antigos: [], focado: "" };
+    const criar = (/** @type {string} */ textContent) => {
+      const botao = { textContent, remove: () => { tela.passos = tela.passos.filter((item) => item !== botao); }, focus: () => { tela.focado = textContent; } };
+      return botao;
+    };
+    tela.passos = antes.map(criar);
+    tela.antigos = [...tela.passos];
+    pagina.document = { activeElement: tela.passos.find((botao) => botao.textContent === foco) };
+    const lugar = { querySelectorAll: () => tela.passos, prepend: (/** @type {any[]} */ ...novos) => { tela.passos = [...novos, ...tela.passos]; } };
+    pagina.refazerPassos(lugar, depois.map(criar), criar("título"));
+    assert.deepEqual(tela.passos.map((botao) => botao.textContent), depois);
+    return tela;
+  };
+  await t.test("o +1 em uso continua o mesmo se nada mudou", () => {
+    const { passos, antigos, focado } = atualizar(["+1 capítulo"], ["+1 capítulo"], "+1 capítulo");
+    assert.ok(passos[0] === antigos[0] && focado === "");
+  });
+  await t.test("chegou ao total: sai o +1, entra Terminei, e o foco vai para o título", () => {
+    assert.equal(atualizar(["+1 capítulo"], ["Terminei"], "+1 capítulo").focado, "título");
+  });
+  await t.test("o foco segue no +1 se ele continua valendo", () => {
+    assert.equal(atualizar(["+1 volume"], ["+1 volume", "Terminei"], "+1 volume").focado, "+1 volume");
+  });
+  await t.test("fora do foco, os botões são refeitos, porque o progresso pode ser outro", () => {
+    const { passos, antigos, focado } = atualizar(["+1 capítulo"], ["+1 capítulo"]);
+    assert.ok(passos[0] !== antigos[0] && focado === "");
+  });
 });
 
 test("detalhes abertos por Continuar lendo ficam em janela também no computador", async (t) => {
