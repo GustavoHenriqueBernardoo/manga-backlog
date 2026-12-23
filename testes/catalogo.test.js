@@ -1,7 +1,7 @@
 // @ts-check
 "use strict";
 
-// Testes das abas de leitura e das capas do fundo da página, com obras fictícias.
+// Testes das abas, dos filtros, do rodapé das janelas, das cores e das capas do fundo, com obras fictícias.
 // Execute na pasta do projeto: node --test
 
 const test = require("node:test");
@@ -10,8 +10,8 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { createContext, runInContext } = require("node:vm");
 
-const [codigoApp, codigoCapas, pagina] = ["app.js", "capas.js", "index.html"]
-  .map((nome) => readFileSync(join(__dirname, "..", nome), "utf8"));
+const [codigoApp, codigoCapas, pagina, estilo] = ["app.js", "capas.js", "index.html", "estilo.css"]
+  .map((nome) => readFileSync(join(__dirname, "..", nome), "utf8").replaceAll("\r\n", "\n"));
 
 // O app.js depende da página; por isso só as declarações são carregadas, sem executar o início do app.
 const constantes = ["situacoesLeitura", "rotulosDeLeitura", "gruposDeLeitura"].map((nome) => {
@@ -27,6 +27,47 @@ for (const codigo of [codigoCapas, [...constantes, ...funcoes].join("\n")]) runI
 const situacoes = ["Já li", "Prioridade", "Próximos", "Sem classificação", "Lendo"];
 const abas = [...pagina.matchAll(/<button type="button" data-leitura="([^"]*)" aria-pressed="(true|false)">([^<]+)</g)]
   .map(([, filtro, ligada, rotulo]) => ({ filtro, ligada: ligada === "true", rotulo }));
+
+const semComentarios = estilo.replace(/\/\*[\s\S]*?\*\//g, "");
+const blocosDeTela = /^@media \(([^)]+)\) \{\n([\s\S]*?)^\}/gm;
+
+/**
+ * Valor que o estilo.css dá a uma propriedade; a última declaração vence, como no navegador.
+ * @param {string} seletor igual ao escrito no arquivo
+ * @param {string} propriedade
+ * @param {string} [tela] condição do @media; vazia para as regras gerais
+ * @returns {string | undefined}
+ */
+function valorNoEstilo(seletor, propriedade, tela = "") {
+  const regras = tela
+    ? [...semComentarios.matchAll(blocosDeTela)].filter(([, condicao]) => condicao === tela).map(([, , corpo]) => corpo).join("\n")
+    : semComentarios.replace(blocosDeTela, "");
+  return [...regras.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, nome]) => nome.trim() === seletor)
+    .flatMap(([, , corpo]) => corpo.split(";").map((linha) => linha.split(/:(.*)/s).map((parte) => parte.trim())))
+    .filter(([nome]) => nome === propriedade).at(-1)?.[1];
+}
+
+/** @param {string} id @returns {string} HTML do rodapé, onde ficam os botões da janela */
+function rodapeDoFormulario(id) {
+  const formulario = new RegExp(`<form id="${id}"[\\s\\S]*?</form>`).exec(pagina)?.[0] ?? "";
+  return /<div class="acoes-dialogo">[\s\S]*?<\/div>/.exec(formulario)?.[0] ?? "";
+}
+
+/** Controle fictício, com o mínimo que o catálogo usa. @param {Record<string, any>} [dados] @returns {Record<string, any>} */
+function criarControle(dados = {}) {
+  /** @type {Map<string, string>} */
+  const atributos = new Map(Object.entries(dados.atributos ?? {}));
+  /** @type {(() => void)[]} */
+  const acoes = [];
+  return {
+    value: "", textContent: "", dataset: {}, children: [], validity: { valid: true }, valueAsNumber: NaN, ...dados,
+    getAttribute: (/** @type {string} */ nome) => atributos.get(nome) ?? null,
+    setAttribute: (/** @type {string} */ nome, /** @type {string} */ valor) => atributos.set(nome, valor),
+    removeAttribute: (/** @type {string} */ nome) => atributos.delete(nome),
+    addEventListener: (/** @type {string} */ _tipo, /** @type {() => void} */ acao) => acoes.push(acao),
+    clicar: () => acoes.forEach((acao) => acao()),
+  };
+}
 
 test("cada aba mostra só as situações do seu grupo", () => {
   const esperado = { Todos: situacoes, Lendo: ["Lendo"], "Quero ler": ["Prioridade", "Próximos"], Lido: ["Já li"] };
@@ -61,10 +102,96 @@ test("o botão Filtros conta só os filtros em uso", () => {
   assert.equal(app.rotuloDosFiltros([true, false, true]), "Filtros (2)");
 });
 
-test("o aviso e o erro do cadastro ficam no mesmo rodapé de Salvar mangá", () => {
-  const formulario = /<form id="form-adicionar"[\s\S]*?<\/form>/.exec(pagina)?.[0] ?? "";
-  const rodape = /<div class="acoes-dialogo">[\s\S]*?<\/div>/.exec(formulario)?.[0] ?? "";
-  for (const trecho of ['id="aviso-dados-manga"', 'id="erro-adicionar"', "Salvar mangá"]) assert.ok(rodape.includes(trecho), trecho);
+test("o botão Filtros recebe os filtros recolhidos em uso, sem contar a busca nem a aba", () => {
+  const [buscaTitulo, filtroLeitura, filtroPublicacao, filtroTempo, abrirFiltros, titulos, resultadoCatalogo] = Array.from({ length: 7 }, () => criarControle());
+  const abasLeitura = { children: abas.map(({ filtro }) => criarControle({ dataset: { leitura: filtro } })) };
+  Object.assign(app, { buscaTitulo, filtroLeitura, filtroPublicacao, filtroTempo, abrirFiltros, titulos, resultadoCatalogo, abasLeitura, avisoDeCadastro: false, colecaoEmPrevia: null });
+  const rotulo = () => { app.atualizarCatalogo(); return abrirFiltros.textContent; };
+  buscaTitulo.value = "ensaio";
+  for (const { filtro } of abas) {
+    filtroLeitura.value = filtro;
+    assert.equal(rotulo(), "Filtros", `A aba ${filtro || "Todos"} já está à vista.`);
+  }
+  filtroLeitura.value = "Prioridade";
+  assert.equal(rotulo(), "Filtros (1)");
+  filtroPublicacao.value = "ongoing";
+  assert.equal(rotulo(), "Filtros (2)");
+  Object.assign(filtroTempo, { value: "10", valueAsNumber: 10 });
+  assert.equal(rotulo(), "Filtros (3)");
+  Object.assign(filtroTempo, { value: "", valueAsNumber: NaN, validity: { valid: false } });
+  assert.equal(rotulo(), "Filtros (3)", "Um tempo inválido também esconde obras.");
+});
+
+test("no celular, o botão Filtros abre e recolhe; no computador, os filtros ficam sempre à vista", () => {
+  const botao = /<button id="abrir-filtros"[^>]*aria-expanded="false"[^>]*aria-controls="filtros-extras"[^>]*>Filtros<\/button>\s*<div id="filtros-extras" class="filtros-extras">([\s\S]*?)<\/div>/.exec(pagina);
+  assert.ok(botao, "O botão começa recolhido e vem logo antes dos filtros, como o estilo exige.");
+  for (const id of ["filtro-leitura", "filtro-publicacao", "filtro-tempo", "limpar-filtros"]) assert.ok(botao[1].includes(`id="${id}"`), id);
+  const acao = /^abrirFiltros\.addEventListener\("click"[\s\S]*?^\}\);$/m.exec(codigoApp);
+  assert.ok(acao, "A ação do botão não foi encontrada em app.js.");
+  app.abrirFiltros = criarControle({ atributos: { "aria-expanded": "false" } });
+  runInContext(acao[0], app);
+  for (const esperado of ["true", "false", "true"]) {
+    app.abrirFiltros.clicar();
+    assert.equal(app.abrirFiltros.getAttribute("aria-expanded"), esperado);
+  }
+  const celular = "max-width: 34rem";
+  assert.equal(valorNoEstilo("#abrir-filtros", "display"), "none");
+  assert.equal(valorNoEstilo(".filtros-extras", "display"), "contents");
+  assert.equal(valorNoEstilo("#abrir-filtros", "display", celular), "block");
+  assert.equal(valorNoEstilo(".filtros-extras", "display", celular), "none");
+  assert.equal(valorNoEstilo('#abrir-filtros[aria-expanded="true"] + .filtros-extras', "display", celular), "grid");
+});
+
+test("o motivo de uma falha fica no mesmo rodapé dos botões", () => {
+  const janelas = {
+    "form-adicionar": ['id="aviso-dados-manga"', 'id="erro-adicionar"', "Salvar mangá"],
+    "form-contagens": ['id="erro-contagens"', 'id="desligar-contagens"', 'id="iniciar-contagens"'],
+  };
+  for (const [id, trechos] of Object.entries(janelas)) {
+    for (const trecho of trechos) assert.ok(rodapeDoFormulario(id).includes(trecho), `${id}: ${trecho}`);
+  }
+});
+
+test("o rodapé das janelas fica preso, sem cobrir o campo em foco", () => {
+  const rodape = ".form-colecao .acoes-dialogo";
+  assert.equal(valorNoEstilo(rodape, "position"), "sticky");
+  assert.equal(valorNoEstilo(rodape, "bottom"), "0");
+  assert.equal(valorNoEstilo(rodape, "background"), "var(--folha)", "Sem fundo, o formulário apareceria por trás dos botões.");
+  assert.equal(valorNoEstilo(rodape, "position", "max-height: 30rem"), "static", "Em tela baixa, ele tomaria metade do formulário.");
+  // O rodapé mais alto medido tem 285 px, ou 17,8rem: "Conferir volumes e capítulos" com erro, em 320 px de largura.
+  const reserva = valorNoEstilo("dialog:has(> .form-colecao)", "scroll-padding-bottom") ?? "";
+  assert.match(reserva, /^[\d.]+rem$/);
+  assert.ok(Number.parseFloat(reserva) >= 18, reserva);
+});
+
+test("na Lista, o progresso tem coluna própria mesmo sem o selo da situação", () => {
+  const linha = ".titulos-catalogo:not(.modo-capas)";
+  assert.equal(valorNoEstilo(".entrada-catalogo", "grid-template-columns")?.match(/minmax\([^)]*\)|\S+/g)?.length, 4);
+  assert.equal(valorNoEstilo(`${linha} .resumo-progresso`, "grid-column"), "4");
+  assert.equal(valorNoEstilo(`${linha} :is(.titulo-entrada, .situacao, .resumo-progresso)`, "grid-column", "max-width: 55rem"), "2");
+});
+
+test("os textos têm contraste de 4,5:1, inclusive sobre capas brancas no topo", () => {
+  /** @param {number[]} rgb @returns {number} luminância relativa da WCAG */
+  const luminancia = (rgb) => rgb.map((canal) => canal / 255)
+    .map((canal) => canal <= 0.04045 ? canal / 12.92 : ((canal + 0.055) / 1.055) ** 2.4)
+    .reduce((soma, canal, i) => soma + canal * [0.2126, 0.7152, 0.0722][i], 0);
+  /** @param {string} nome @returns {number[]} */
+  const cor = (nome) => {
+    const valor = valorNoEstilo(":root", nome) ?? "";
+    assert.match(valor, /^#[\da-f]{6}$/, nome);
+    return [1, 3, 5].map((i) => Number.parseInt(valor.slice(i, i + 2), 16));
+  };
+  const brilho = Number(/brightness\(([\d.]+)\)/.exec(valorNoEstilo(".fundo-capas img", "filter") ?? "")?.[1]);
+  const capaBranca = Array(3).fill(255 * brilho);
+  const superficies = [capaBranca, ...["--tinta", "--folha", "--folha-alta"].map(cor)];
+  const pares = [...["--papel", "--grafite"].flatMap((texto) => superficies.map((fundo) => ({ texto, fundo }))),
+    ...["--lapis", "--lapis-claro"].map((fundo) => ({ texto: "--lapis-tinta", fundo: cor(fundo) }))];
+  for (const { texto, fundo } of pares) {
+    const [clara, escura] = [luminancia(cor(texto)), luminancia(fundo)].sort((a, b) => b - a);
+    const contraste = (clara + 0.05) / (escura + 0.05);
+    assert.ok(contraste >= 4.5, `${texto} sobre rgb(${fundo}): ${contraste.toFixed(2)}:1`);
+  }
 });
 
 test("o fundo usa primeiro as capas em leitura, sem repetir nem passar de dez", () => {

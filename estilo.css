@@ -201,7 +201,7 @@ progress::-moz-progress-bar { background: var(--papel); }
 
 /* Diálogos */
 dialog { width: min(27rem, calc(100% - 2rem)); padding: 1.5rem; border: 0; border-radius: 0.75rem; color: inherit; background: var(--folha); }
-dialog:has(> .form-colecao) { padding-bottom: 0; scroll-padding-bottom: 16rem; }
+dialog:has(> .form-colecao) { padding-bottom: 0; scroll-padding-bottom: 19rem; }
 dialog::backdrop { background: #000000b3; }
 .form-colecao { display: grid; gap: 0.8rem; }
 .form-colecao h2 { font-size: 1.6rem; line-height: 1.15; }
