@@ -36,6 +36,7 @@ const avisoSubstituicao = document.querySelector("#aviso-substituicao");
 const salvar = document.querySelector("#salvar-colecao");
 const voltar = document.querySelector("#voltar-colecao");
 const botaoAdicionarManga = document.querySelector("#adicionar-manga");
+const botaoDescobrir = document.querySelector("#abrir-descobrir");
 const abrirManutencao = document.querySelector("#abrir-manutencao");
 const menuManutencao = document.querySelector("#menu-manutencao");
 const dialogoAdicionar = document.querySelector("#dialog-adicionar");
@@ -53,6 +54,23 @@ const publicacoes = {
   complete: { rotulo: "Concluída", valor: "Complete", aliases: ["complete", "finished", "concluida"] },
   ongoing: { rotulo: "Em andamento", valor: "Ongoing", aliases: ["ongoing", "publishing", "em andamento"] },
   hiatus: { rotulo: "Em hiato", valor: "Hiatus", aliases: ["hiatus", "on hiatus", "em hiato"] },
+};
+const obrasPorLista = 20;
+/** Listas de "Descobrir": o que pedir a cada fonte e o que o número dela quer dizer. A Kitsu é a reserva da MangaBaka. */
+const listasDeDescobrir = {
+  populares: {
+    mangaBaka: { sort_by: "popularity_asc" },
+    kitsu: { sort: "popularityRank" },
+    medida: "Posição de popularidade entre os mangás, segundo a MangaBaka.",
+    reserva: "A MangaBaka não respondeu. Esta é a lista da Kitsu, pela quantidade de pessoas que têm a obra na lista de lá.",
+  },
+  avaliados: {
+    mangaBaka: { sort_by: "score_desc" },
+    // Sem o mínimo de leitores, a lista da Kitsu começaria por obras com poucas notas.
+    kitsu: { sort: "ratingRank", "filter[user_count]": "5000.." },
+    medida: "Média de vários sites, de 0 a 100, calculada pela MangaBaka.",
+    reserva: "A MangaBaka não respondeu. Esta é a lista da Kitsu: média de lá, de 0 a 100, só de obras com 5 mil leitores ou mais.",
+  },
 };
 const formatoBackup = "manga-backlog:backup";
 // O que um passo da leitura altera, e que "Desfazer" devolve.
@@ -93,6 +111,7 @@ let abertosEm = 0;
 /** Altura da capa na tela antes e depois de abrir os detalhes ao lado; só diferem quando a página acabou e não deu para rolar. */
 let alturasAoAbrir = [0, 0];
 let ultimoToque = 0;
+let cadastroAbertoEm = 0;
 /** Posição, em filaDeLeitura, da primeira obra à vista em "O que ler agora". */
 let primeiraSugestao = 0;
 const capasIndisponiveis = new Map();
@@ -101,6 +120,7 @@ configurarBackup();
 const seletorDeCapa = configurarSeletorDeCapa();
 const conferidor = configurarConferencia();
 const janelaEditar = configurarEdicao();
+configurarDescobrir();
 
 modoLista.addEventListener("click", () => alterarVisualizacao(false));
 modoCapas.addEventListener("click", () => alterarVisualizacao(true));
@@ -135,13 +155,8 @@ ordenarPor.addEventListener("change", () => {
 });
 verOutras.addEventListener("click", mostrarOutrasSugestoes);
 salvar.addEventListener("click", salvarPrevia);
-botaoAdicionarManga.addEventListener("click", () => {
-  if (!podeGerenciarColecao()) return;
-  formularioAdicionar.reset();
-  cadastroAssistido.reiniciar();
-  erroAdicionar.textContent = "";
-  dialogoAdicionar.showModal();
-});
+botaoAdicionarManga.addEventListener("click", () => abrirCadastro());
+dialogoAdicionar.addEventListener("click", ignorarCliqueAoAbrir, true);
 formularioAdicionar.addEventListener("submit", adicionarManga);
 formularioRemover.addEventListener("submit", removerManga);
 document.querySelector("#cancelar-adicao").addEventListener("click", () => dialogoAdicionar.close());
@@ -480,7 +495,7 @@ function podeGerenciarColecao() {
 }
 
 function atualizarBotaoAdicionar() {
-  botaoAdicionarManga.hidden = !podeGerenciarColecao();
+  botaoAdicionarManga.hidden = botaoDescobrir.hidden = !podeGerenciarColecao();
 }
 
 /** Põe no botão do menu a soma das pendências mostradas dentro dele. */
@@ -489,6 +504,31 @@ function atualizarManutencao() {
     .reduce((soma, item) => soma + Number(item.dataset.pendencias), 0);
   abrirManutencao.textContent = "Manutenção" + (pendencias ? ` (${pendencias})` : "");
   abrirManutencao.ariaDescription = pendencias ? `${pendencias} ${pendencias === 1 ? "pendência" : "pendências"}` : null;
+}
+
+/** @param {Record<string, any>} [obra] escolhida em "Descobrir"; sem ela, a janela abre em branco */
+function abrirCadastro(obra) {
+  if (!podeGerenciarColecao()) return;
+  formularioAdicionar.reset();
+  cadastroAssistido.reiniciar();
+  erroAdicionar.textContent = "";
+  dialogoAdicionar.showModal();
+  cadastroAbertoEm = performance.now();
+  if (obra) cadastroAssistido.escolher(obra);
+}
+
+/**
+ * "Salvar mangá" e "Cancelar" podem surgir bem embaixo de "Quero ler", e o segundo clique de um duplo não é para eles.
+ * Os outros cliques ficam anotados: ao fechar o cadastro, o segundo de um duplo cairia no "Quero ler" que estava atrás.
+ * @param {Event} evento clique em qualquer ponto do cadastro
+ */
+function ignorarCliqueAoAbrir(evento) {
+  if (evento.timeStamp - cadastroAbertoEm >= 500) {
+    ultimoToque = evento.timeStamp;
+    return;
+  }
+  evento.preventDefault();
+  evento.stopPropagation();
 }
 
 function adicionarManga(evento) {
@@ -704,7 +744,9 @@ function configurarCadastroAssistido() {
       : texto;
   }
 
-  function escolherObra(obra, consulta) {
+  /** @param {Record<string, any>} obra com os dados da Kitsu, achada na busca ou em "Descobrir" */
+  function escolherObra(obra) {
+    const consulta = { provedor: "Kitsu", consultadaEm: obra.consultadaEm ?? new Date().toISOString(), atualizadaEm: obra.atualizadaEm };
     limparSugestoes();
     const volumes = contagemDoCatalogo(obra.volumes);
     const capitulos = contagemDoCatalogo(obra.chapters);
@@ -772,16 +814,14 @@ function configurarCadastroAssistido() {
     const controle = new AbortController();
     pedido = controle;
     try {
-      const obras = await buscarObrasKitsu(termo, controle.signal);
+      const { obras, semNomesBrasileiros } = await buscarObras(termo, controle.signal);
       if (versao !== versaoBusca || !dialogoAdicionar.open) return;
-      for (const obra of obras) {
-        const consulta = { provedor: "Kitsu", consultadaEm: new Date().toISOString(), atualizadaEm: obra.atualizadaEm };
-        lista.append(criarResultadoKitsu(obra, () => escolherObra(obra, consulta)));
-      }
+      lista.append(...obras.map((obra) => criarResultadoKitsu(obra, () => escolherObra(obra))));
       lista.hidden = !lista.children.length;
-      estado.textContent = lista.hidden
-        ? "Nenhuma obra encontrada. Você pode preencher os dados manualmente."
-        : "Escolha a obra para sugerir os dados.";
+      estado.textContent = [
+        lista.hidden ? "Nenhuma obra encontrada. Você pode preencher os dados manualmente." : "Escolha a obra para sugerir os dados.",
+        semNomesBrasileiros && "A busca por nomes brasileiros não respondeu; se a obra não aparecer, tente o nome original.",
+      ].filter(Boolean).join(" ");
     } catch {
       if (versao !== versaoBusca || !dialogoAdicionar.open) return;
       estado.textContent = "Não foi possível consultar o Kitsu. Você pode preencher os dados manualmente.";
@@ -834,6 +874,7 @@ function configurarCadastroAssistido() {
       editados.clear();
       avisarDadosAusentes();
     },
+    escolher: escolherObra,
     fonte: () => obraEscolhida?.consulta,
     capa: () => capaEscolhida,
   };
@@ -874,19 +915,153 @@ function descreverCapa(capa) {
   return rotuloDaEdicao(capa) + (capa.fonte ? " · Open Library" : " · Kitsu");
 }
 
-async function buscarObrasKitsu(termo, sinal) {
-  const url = new URL("https://kitsu.app/api/edge/manga");
-  url.search = new URLSearchParams({ "filter[text]": termo, "page[limit]": "8" });
+/**
+ * Consulta uma fonte pública, sem cookies nem o endereço da página. Ela ainda vê o IP e o site de onde vem o pedido, como em qualquer consulta.
+ * @param {string} endereco @param {Record<string, string>} parametros @param {AbortSignal} sinal @param {number} [prazo] em ms
+ * @returns {Promise<Record<string, any>>} a resposta, com as obras em `data`
+ */
+async function consultarFonte(endereco, parametros, sinal, prazo = 12000) {
+  const url = new URL(endereco);
+  url.search = String(new URLSearchParams(parametros));
   const resposta = await fetch(url, {
-    signal: AbortSignal.any([sinal, AbortSignal.timeout(12000)]),
+    signal: AbortSignal.any([sinal, AbortSignal.timeout(prazo)]),
     credentials: "omit",
     referrerPolicy: "no-referrer",
   });
   if (!resposta.ok) throw Object.assign(new Error("Fonte indisponível"), { resposta });
   const dados = await resposta.json();
   if (!Array.isArray(dados.data)) throw new Error("Resposta inválida");
+  return dados;
+}
+
+/** @param {Record<string, string>} parametros @param {AbortSignal} sinal @returns {Promise<Record<string, any>>} */
+function consultarKitsu(parametros, sinal) {
+  return consultarFonte("https://kitsu.app/api/edge/manga", parametros, sinal);
+}
+
+async function buscarObrasKitsu(termo, sinal) {
+  const { data } = await consultarKitsu({ "filter[text]": termo, "page[limit]": "8" }, sinal);
+  return exatasPrimeiro(data.map(obraDoKitsu).filter(Boolean), termo);
+}
+
+/** @param {Record<string, any>[]} obras @param {string} termo @returns {Record<string, any>[]} as de mesmo título na frente, sem mudar o resto da ordem */
+function exatasPrimeiro(obras, termo) {
   const exata = (obra) => obra.type === "manga" && !!tituloCorrespondente(obra, termo);
-  return dados.data.map(obraDoKitsu).filter(Boolean).sort((a, b) => Number(exata(b)) - Number(exata(a)));
+  return obras.toSorted((a, b) => Number(exata(b)) - Number(exata(a)));
+}
+
+/**
+ * Busca do cadastro. A MangaBaka conhece os nomes brasileiros; os dados e o título gravado continuam os da Kitsu.
+ * Sem a MangaBaka, vale a busca da Kitsu sozinha.
+ * @param {string} termo @param {AbortSignal} sinal
+ * @returns {Promise<{obras: Record<string, any>[], semNomesBrasileiros: boolean}>}
+ */
+async function buscarObras(termo, sinal) {
+  const [daKitsu, achadas] = await Promise.all([
+    buscarObrasKitsu(termo, sinal),
+    consultarMangaBaka({ q: termo, limit: "8" }, sinal, 5000).then(({ registros }) => completarNaKitsu(registros, sinal)).catch(() => null),
+  ]);
+  if (!achadas?.length) return { obras: daKitsu, semNomesBrasileiros: !achadas };
+  const palavras = normalizarBusca(termo).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  // A Kitsu completa a resposta com obras de nome distante; ao lado das certas, elas só atrapalhariam.
+  const parecida = ({ title, outrosTitulos }) => [title, ...outrosTitulos].some((titulo) => {
+    const nome = normalizarBusca(titulo);
+    return palavras.every((palavra) => nome.includes(palavra));
+  });
+  const soParecidas = achadas.some(parecida);
+  const obras = achadas.map((obra) => ({ ...obra, nomeProcurado: nomeProcurado(obra, termo) }));
+  obras.push(...daKitsu.filter((obra) => (!soParecidas || parecida(obra)) && !achadas.some(({ id }) => id === obra.id)));
+  return { obras: exatasPrimeiro(obras, termo), semNomesBrasileiros: false };
+}
+
+/**
+ * Nome em português mais próximo do que a pessoa digitou, para ela reconhecer a obra na lista.
+ * @param {Record<string, any>} obra @param {string} termo @returns {string} vazio se nenhum serve ou se é o próprio título
+ */
+function nomeProcurado({ title, emPortugues }, termo) {
+  const chave = chaveDoTitulo(termo);
+  const nome = emPortugues.filter((titulo) => chave && chaveDoTitulo(titulo).includes(chave)).sort((a, b) => a.length - b.length)[0];
+  return nome && chaveDoTitulo(nome) !== chaveDoTitulo(title) ? nome : "";
+}
+
+/**
+ * Obras da MangaBaka que têm código na Kitsu, de onde saem a capa e os dados. Ficam de fora as que ela marca como pornográficas.
+ * @param {Record<string, string>} parametros @param {AbortSignal} sinal @param {number} [prazo] em ms
+ * @returns {Promise<{registros: Record<string, any>[], temMais: boolean}>}
+ */
+async function consultarMangaBaka(parametros, sinal, prazo) {
+  const { data, pagination } = await consultarFonte("https://api.mangabaka.org/v1/series/search", {
+    not_content_rating: "pornographic", ...parametros,
+  }, sinal, prazo);
+  return { registros: data.map(lerRegistroDaMangaBaka).filter(Boolean), temMais: !!pagination?.next };
+}
+
+/** @param {any} registro @param {number} indice lugar dele na resposta @returns {Record<string, any> | null} */
+function lerRegistroDaMangaBaka(registro, indice) {
+  const codigo = Number(registro?.source?.kitsu?.id);
+  if (!Number.isSafeInteger(codigo) || codigo < 1) return null;
+  const titulos = (Array.isArray(registro.titles) ? registro.titles : []).filter((titulo) => typeof titulo?.title === "string" && titulo.title.trim());
+  // Sem a marca de oficial, há traduções que nunca foram usadas aqui, como "20th Século Meninos".
+  const oficiais = titulos.filter(({ language, traits }) => language === "pt-br" && Array.isArray(traits) && traits.includes("official"));
+  return {
+    codigo: String(codigo),
+    indice,
+    nomes: titulos.map(({ title }) => title),
+    emPortugues: titulos.filter(({ language }) => /^pt\b/.test(language)).map(({ title }) => title),
+    noBrasil: (oficiais.find((titulo) => titulo.is_primary) ?? oficiais[0])?.title ?? "",
+    nota: notaDaFonte(registro.rating),
+  };
+}
+
+/** @param {unknown} valor @returns {number | null} média de 0 a 100; zero é falta de notas */
+function notaDaFonte(valor) {
+  const nota = Number(valor);
+  return nota > 0 && nota <= 100 ? nota : null;
+}
+
+/**
+ * Junta aos registros da MangaBaka os dados da Kitsu, na mesma ordem e sem repetir obra.
+ * @param {Record<string, any>[]} registros no máximo 20, o limite da Kitsu @param {AbortSignal} sinal @returns {Promise<Record<string, any>[]>}
+ */
+async function completarNaKitsu(registros, sinal) {
+  const unicos = registros.filter(({ codigo }, indice) => registros.findIndex((outro) => outro.codigo === codigo) === indice);
+  if (!unicos.length) return [];
+  const { data } = await consultarKitsu({
+    "filter[id]": unicos.map(({ codigo }) => codigo).join(","), "page[limit]": String(unicos.length),
+  }, sinal);
+  const obras = new Map(data.map(obraDoKitsu).filter(Boolean).map((obra) => [obra.id, obra]));
+  return unicos.flatMap(({ codigo, nomes, ...registro }) => {
+    const obra = obras.get(codigo);
+    return obra ? [{ ...obra, ...registro, outrosTitulos: [...obra.outrosTitulos, ...nomes] }] : [];
+  });
+}
+
+/**
+ * Uma página das listas de "Descobrir". A lista que começou numa fonte continua nela, porque a ordem da outra é diferente.
+ * @param {keyof typeof listasDeDescobrir} nome @param {number} pagina a partir de 1 @param {string} fonte da página anterior; vazia na primeira
+ * @param {AbortSignal} sinal
+ * @returns {Promise<{obras: Record<string, any>[], fonte: string, temMais: boolean}>}
+ */
+async function listarObras(nome, pagina, fonte, sinal) {
+  const { mangaBaka, kitsu } = listasDeDescobrir[nome];
+  const anteriores = (pagina - 1) * obrasPorLista;
+  const numerar = (obras) => obras.map((obra) => ({ ...obra, posicao: anteriores + obra.indice + 1 }));
+  if (fonte !== "Kitsu") {
+    const resposta = await consultarMangaBaka({
+      type: "manga", ...mangaBaka, limit: String(obrasPorLista), page: String(pagina),
+    }, sinal).catch((falha) => {
+      if (fonte || sinal.aborted) throw falha;
+      return null;
+    });
+    if (fonte || resposta?.registros.length) {
+      return { obras: numerar(await completarNaKitsu(resposta.registros, sinal)), fonte: "MangaBaka", temMais: resposta.temMais };
+    }
+  }
+  const { data, links } = await consultarKitsu({
+    "filter[subtype]": "manga", ...kitsu, "page[limit]": String(obrasPorLista), "page[offset]": String(anteriores),
+  }, sinal);
+  const obras = data.map((registro, indice) => ({ ...obraDoKitsu(registro), indice })).filter(({ title }) => title);
+  return { obras: numerar(obras), fonte: "Kitsu", temMais: !!links?.next };
 }
 
 /**
@@ -906,6 +1081,7 @@ function obraDoKitsu(registro) {
   const atualizado = Date.parse(dados.updatedAt ?? "");
   const abreviados = Array.isArray(dados.abbreviatedTitles) ? dados.abbreviatedTitles : [];
   return {
+    id: String(registro.id),
     title: dados.canonicalTitle,
     outrosTitulos: [...Object.values(dados.titles ?? {}), ...abreviados]
       .filter((titulo) => typeof titulo === "string" && titulo.trim()),
@@ -916,8 +1092,159 @@ function obraDoKitsu(registro) {
     chapters: dados.chapterCount,
     capa: [dados.posterImage?.medium, dados.posterImage?.small, dados.posterImage?.original].find(urlCapaKitsu),
     status: status[dados.status] ?? "",
+    nota: notaDaFonte(dados.averageRating),
+    consultadaEm: new Date().toISOString(),
     atualizadaEm: Number.isFinite(atualizado) ? new Date(atualizado).toISOString() : null,
   };
+}
+
+/** Janela "Descobrir". Nada é consultado antes de ela abrir, e as listas ficam só na memória da página. */
+function configurarDescobrir() {
+  const dialogo = document.querySelector("#dialog-descobrir");
+  const abas = document.querySelector("#abas-descobrir");
+  const explicacao = document.querySelector("#explicacao-descobrir");
+  const grade = document.querySelector("#obras-descobrir");
+  const estado = document.querySelector("#estado-descobrir");
+  const mais = document.querySelector("#mais-obras");
+  const lancamentos = document.querySelector("#lancamentos-brasil");
+  const credito = document.querySelector("#credito-descobrir");
+  const umDia = 24 * 60 * 60 * 1000;
+  /** @type {Map<string, {cartoes: Record<string, any>[], pagina: number, fonte: string, temMais: boolean, carregando: boolean, falhou: boolean, desde: number}>} */
+  const listas = new Map();
+  let aba = "populares";
+  let controle = new AbortController();
+
+  /** Troca de aba. As duas listas são buscadas na primeira vez em que aparecem. @param {string} nova */
+  function abrirAba(nova) {
+    aba = nova;
+    for (const botao of abas.children) botao.setAttribute("aria-pressed", String(botao.dataset.aba === aba));
+    lancamentos.hidden = aba !== "lancamentos";
+    grade.hidden = credito.hidden = !lancamentos.hidden;
+    if (lancamentos.hidden && !listas.has(aba)) {
+      listas.set(aba, { cartoes: [], pagina: 0, fonte: "", temMais: true, carregando: false, falhou: false, desde: Date.now() });
+      carregar(aba);
+    }
+    grade.replaceChildren(...(listas.get(aba)?.cartoes ?? []).map(({ item }) => item));
+    mostrarEstado();
+    dialogo.scrollTop = 0;
+  }
+
+  /** @param {string} nome lista que recebe a próxima página */
+  async function carregar(nome) {
+    const lista = listas.get(nome);
+    if (lista.carregando) return;
+    const { signal } = controle;
+    Object.assign(lista, { carregando: true, falhou: false });
+    if (nome === aba) mostrarEstado();
+    try {
+      const { obras, fonte, temMais } = await listarObras(nome, lista.pagina + 1, lista.fonte, signal);
+      if (signal.aborted) return;
+      // Entre uma página e outra, a ordem da fonte pode mudar e repetir uma obra.
+      const novos = obras.filter(({ id }) => !lista.cartoes.some(({ obra }) => obra.id === id)).map((obra) => criarCartao(obra, nome));
+      lista.cartoes.push(...novos);
+      Object.assign(lista, { pagina: lista.pagina + 1, fonte, temMais, carregando: false });
+      if (nome !== aba) return;
+      grade.append(...novos.map(({ item }) => item));
+      // Quem está no teclado segue pelas obras novas; o botão desce com elas ou some.
+      if (document.activeElement === mais) novos[0]?.item.lastElementChild.focus({ preventScroll: true });
+    } catch {
+      if (signal.aborted) return;
+      Object.assign(lista, { carregando: false, falhou: true });
+      if (nome !== aba) return;
+    }
+    mostrarEstado();
+  }
+
+  function mostrarEstado() {
+    const lista = listas.get(aba);
+    if (aba === "lancamentos" || !lista) {
+      explicacao.textContent = "O app só leva você até as páginas, que abrem em outra aba. Nada é copiado delas.";
+      estado.textContent = "";
+      mais.hidden = true;
+      return;
+    }
+    const { medida, reserva } = listasDeDescobrir[aba];
+    explicacao.textContent = lista.fonte === "Kitsu" ? reserva : medida;
+    const quantidade = lista.cartoes.length;
+    estado.textContent = lista.carregando ? "Buscando obras…"
+      : lista.falhou ? "Não foi possível buscar as obras. Confira a internet e tente de novo."
+        : quantidade ? `${quantidade} obras` : "Nenhuma obra encontrada.";
+    mais.textContent = lista.falhou ? "Tentar de novo" : "Ver mais";
+    mais.hidden = !lista.falhou && !(lista.temMais && quantidade);
+  }
+
+  /**
+   * @param {Record<string, any>} obra @param {string} nome lista em que ela está
+   * @returns {{obra: Record<string, any>, chaves: Set<string>, item: HTMLLIElement, naColecao: boolean}}
+   */
+  function criarCartao(obra, nome) {
+    const item = document.createElement("li");
+    const ano = /^\d{4}/.exec(obra.inicio ?? "")?.[0];
+    const nota = obra.nota && `${obra.nota.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} de 100`;
+    const resumo = nome === "avaliados" ? [nota, ano] : [ano, publicacoes[classificarPublicacao(obra.status)]?.rotulo];
+    const dados = criarTexto("div", "", "generos");
+    if (obra.noBrasil && chaveDoTitulo(obra.noBrasil) !== chaveDoTitulo(obra.title)) dados.append(criarTexto("p", `No Brasil: ${obra.noBrasil}`));
+    dados.append(criarTexto("p", resumo.filter(Boolean).join(" · ")));
+    item.append(criarMiniatura(obra.capa), criarTexto("h3", `${obra.posicao}. ${obra.title}`, "titulo-entrada"), dados, document.createElement("span"));
+    const cartao = { obra, chaves: new Set([obra.title, ...obra.outrosTitulos].map(chaveDoTitulo)), item, naColecao: false };
+    marcar(cartao, titulosDaColecao());
+    return cartao;
+  }
+
+  /** @returns {Set<string>} títulos da coleção, prontos para comparar */
+  function titulosDaColecao() {
+    return new Set((colecaoSalva?.mangas ?? []).map(({ titulo }) => chaveDoTitulo(titulo)));
+  }
+
+  /** Põe no cartão "Quero ler" ou "Na sua coleção". @param {ReturnType<typeof criarCartao>} cartao @param {Set<string>} titulos */
+  function marcar(cartao, titulos) {
+    const { obra, chaves, item } = cartao;
+    cartao.naColecao = [...chaves].some((chave) => chave && titulos.has(chave));
+    const rodape = cartao.naColecao ? criarTexto("p", "Na sua coleção", "na-colecao") : criarBotao("Quero ler", ignorarToqueSeguido(() => abrirCadastro(obra)));
+    if (cartao.naColecao) rodape.tabIndex = -1;
+    else rodape.ariaLabel = `Quero ler ${obra.title}`;
+    item.lastElementChild.replaceWith(rodape);
+  }
+
+  /** Refaz as marcas que mudaram. @returns {Record<string, any> | undefined} cartão que acabou de entrar na coleção */
+  function atualizarMarcas() {
+    const titulos = titulosDaColecao();
+    const mudaram = [...listas.values()].flatMap(({ cartoes }) => cartoes)
+      .filter(({ chaves, naColecao }) => naColecao !== [...chaves].some((chave) => chave && titulos.has(chave)));
+    for (const cartao of mudaram) marcar(cartao, titulos);
+    return mudaram.find(({ item, naColecao }) => naColecao && item.isConnected);
+  }
+
+  function interromper() {
+    controle.abort();
+    for (const lista of listas.values()) lista.carregando = false;
+  }
+
+  botaoDescobrir.addEventListener("click", () => {
+    if (!podeGerenciarColecao()) return;
+    interromper();
+    controle = new AbortController();
+    // A reserva vale só enquanto a MangaBaka não volta, e nenhuma lista fica velha numa página esquecida aberta.
+    for (const [nome, { fonte, desde }] of listas) if (fonte !== "MangaBaka" || Date.now() - desde > umDia) listas.delete(nome);
+    atualizarMarcas();
+    dialogo.showModal();
+    abrirAba(aba);
+  });
+  for (const botao of abas.children) botao.addEventListener("click", () => abrirAba(botao.dataset.aba));
+  mais.addEventListener("click", () => carregar(aba));
+  document.querySelector("#fechar-descobrir").addEventListener("click", () => dialogo.close());
+  dialogo.addEventListener("close", () => {
+    // O navegador avisa o fechamento um pouco depois; se a janela já reabriu, a busca em curso é a nova.
+    if (!dialogo.open) interromper();
+  });
+  // O cadastro abre por cima desta janela. Ao salvar, a obra passa a "Na sua coleção", e o foco não se perde com o botão.
+  dialogoAdicionar.addEventListener("close", () => {
+    if (!dialogo.open) return;
+    const incluida = atualizarMarcas();
+    if (!incluida) return;
+    estado.textContent = `${incluida.obra.title} foi adicionado à coleção.`;
+    incluida.item.lastElementChild.focus({ preventScroll: true });
+  });
 }
 
 function contagemDoCatalogo(valor) {
@@ -931,7 +1258,8 @@ function criarResultadoKitsu(obra, selecionar) {
   const info = [formatos[obra.type], ano, volumes && `${volumes} vol.`].filter(Boolean).join(" · ");
   const item = document.createElement("li");
   const botao = criarBotao("", (evento) => selecionar(evento.currentTarget));
-  const texto = criarTexto("span", obra.title);
+  const texto = criarTexto("span", obra.nomeProcurado || obra.title);
+  if (obra.nomeProcurado) texto.append(criarTexto("small", obra.title));
   if (info) texto.append(criarTexto("small", info));
   botao.append(criarMiniatura(obra.capa, obra.capa ? "Capa candidata" : "Sem capa"), texto);
   item.append(botao);

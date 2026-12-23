@@ -17,6 +17,7 @@
     <header class="topo">
       <h1>Manga Backlog</h1>
       <button id="adicionar-manga" type="button" hidden>Adicionar mangá</button>
+      <button id="abrir-descobrir" type="button" hidden>Descobrir</button>
       <button id="abrir-manutencao" type="button" popovertarget="menu-manutencao" hidden>Manutenção</button>
       <div id="menu-manutencao" class="menu" popover>
         <button id="revisar-capas" type="button" hidden><span>Revisar capas pendentes</span><small>Você escolhe, uma obra por vez</small></button>
@@ -127,6 +128,9 @@
       </aside>
       </div>
     </section>
+    <footer class="rodape">
+      <p>As listas de Descobrir e a busca por nomes brasileiros usam dados da <a href="https://mangabaka.org/" target="_blank" rel="noopener noreferrer">MangaBaka</a>, sob a licença <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/deed.pt-br" target="_blank" rel="noopener noreferrer">CC BY-NC-SA 4.0</a>. Dados das obras e capas: <a href="https://kitsu.app/" target="_blank" rel="noopener noreferrer">Kitsu</a> e <a href="https://openlibrary.org/" target="_blank" rel="noopener noreferrer">Open Library</a>. Volumes e capítulos: Kitsu e <a href="https://en.wikipedia.org/" target="_blank" rel="noopener noreferrer">Wikipédia em inglês</a>.</p>
+    </footer>
   </main>
   <dialog id="detalhes-celular" aria-labelledby="titulo-detalhes"></dialog>
   <dialog id="dialog-capa" aria-labelledby="titulo-dialog-capa">
@@ -179,7 +183,7 @@
     <form id="form-adicionar" class="form-colecao" novalidate>
       <h2 id="titulo-adicionar">Adicionar mangá</h2>
       <label>Título <input name="titulo" required autofocus></label>
-      <p class="ajuda-cadastro">Se houver internet, só o título é consultado: no Kitsu, para achar a obra, e no Open Library, para achar as capas. Você também pode preencher tudo manualmente.</p>
+      <p class="ajuda-cadastro">Se houver internet, só o título é consultado: na MangaBaka e no Kitsu, para achar a obra, e no Open Library, para achar as capas. Você também pode preencher tudo manualmente.</p>
       <p id="estado-busca-manga" role="status"></p>
       <button id="tentar-busca-manga" type="button" hidden>Tentar busca novamente</button>
       <ul id="resultados-busca-manga" class="resultados-obras" aria-label="Obras encontradas" hidden></ul>
@@ -214,6 +218,30 @@
         <button type="submit">Salvar mangá</button>
       </div>
     </form>
+  </dialog>
+  <dialog id="dialog-descobrir" aria-labelledby="titulo-descobrir">
+    <header class="topo-descobrir">
+      <h2 id="titulo-descobrir">Descobrir</h2>
+      <button id="fechar-descobrir" type="button">Fechar</button>
+    </header>
+    <div id="abas-descobrir" class="abas-leitura" role="group" aria-label="O que mostrar">
+      <button type="button" data-aba="populares" aria-pressed="true">Mais populares</button>
+      <button type="button" data-aba="avaliados" aria-pressed="false">Mais bem avaliados</button>
+      <button type="button" data-aba="lancamentos" aria-pressed="false">Lançamentos no Brasil</button>
+    </div>
+    <p id="explicacao-descobrir" class="ajuda-cadastro"></p>
+    <ul id="obras-descobrir" class="obras-descobrir" aria-label="Obras"></ul>
+    <ul id="lancamentos-brasil" class="lancamentos" aria-label="Lançamentos no Brasil" hidden>
+      <li><a href="https://blogbbm.com/checklists/" target="_blank" rel="noopener noreferrer">Checklists de todas as editoras<small>Biblioteca Brasileira de Mangás</small></a></li>
+      <li><a href="https://editorajbc.com.br/checklist/atual/" target="_blank" rel="noopener noreferrer">Lançamentos do mês da JBC<small>Editora JBC</small></a></li>
+      <li><a href="https://panini.com.br/novidades/pre-vendas" target="_blank" rel="noopener noreferrer">Pré-vendas da Panini<small>Panini Brasil</small></a></li>
+      <li><a href="https://www.newpop.com.br/checklist/" target="_blank" rel="noopener noreferrer">Checklist da NewPOP<small>NewPOP Editora</small></a></li>
+    </ul>
+    <div class="fim-descobrir">
+      <p id="estado-descobrir" class="ajuda-cadastro" role="status"></p>
+      <button id="mais-obras" type="button" hidden>Ver mais</button>
+    </div>
+    <p id="credito-descobrir" class="credito">Listas: <a href="https://mangabaka.org/" target="_blank" rel="noopener noreferrer">MangaBaka</a>, <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/deed.pt-br" target="_blank" rel="noopener noreferrer">CC BY-NC-SA 4.0</a>. Dados e capas: <a href="https://kitsu.app/" target="_blank" rel="noopener noreferrer">Kitsu</a>. Nada da sua coleção é enviado.</p>
   </dialog>
   <dialog id="dialog-editar" aria-labelledby="titulo-editar">
     <form id="form-editar" class="form-colecao" novalidate>

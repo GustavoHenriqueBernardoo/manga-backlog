@@ -13,15 +13,18 @@ A coleção e o progresso ficam no navegador, não no GitHub. A versão online c
 1. Baixe ou clone este repositório. O app roda localmente com o Node.js; não precisa instalar pacotes adicionais.
 2. No Windows, abra [Abrir Manga Backlog.cmd](<./Abrir Manga Backlog.cmd>). Se preferir usar o terminal, execute `node servidor.js` na pasta do projeto e abra [127.0.0.1:43295](http://127.0.0.1:43295/).
 
-O app oferece busca e filtros, modos Lista e Capas, acompanhamento de progresso e exportação e restauração de backups. Em cada obra, **Editar** corrige a leitura, as datas e os dados cadastrados, e guarda a sua nota, de 0 a 10, e as suas anotações. **Ordenar por** arruma o catálogo por título, nota, tempo ou inclusão, e **O que ler agora** sugere obras do seu Quero ler. Use o mesmo perfil e endereço para reencontrar a coleção. O repositório não inclui coleções, planilhas nem backups pessoais.
+O app oferece busca e filtros, modos Lista e Capas, acompanhamento de progresso e exportação e restauração de backups. Em cada obra, **Editar** corrige a leitura, as datas e os dados cadastrados, e guarda a sua nota, de 0 a 10, e as suas anotações. **Ordenar por** arruma o catálogo por título, nota, tempo ou inclusão, e **O que ler agora** sugere obras do seu Quero ler. **Descobrir** mostra os mangás mais populares e os mais bem avaliados, com **Quero ler** em cada um, e leva às páginas de lançamentos no Brasil. Use o mesmo perfil e endereço para reencontrar a coleção. O repositório não inclui coleções, planilhas nem backups pessoais.
 
 Cadastro manual, importação e acompanhamento funcionam localmente. Estas consultas são opcionais e precisam de internet:
 
-- cadastro: Kitsu;
+- cadastro: MangaBaka, que conhece os nomes brasileiros, e Kitsu, de onde vêm os dados;
+- **Descobrir**: MangaBaka e Kitsu, só quando você abre a janela; nada da coleção é enviado, e a Kitsu cobre sozinha se a MangaBaka falhar;
 - capas: Kitsu e Open Library, também ao adicionar uma obra encontrada na busca;
 - volumes e capítulos: Kitsu e Wikipédia em inglês.
 
 A conferência de volumes e capítulos só começa depois que você autoriza, em **Manutenção**, no botão **Conferir volumes e capítulos**. A partir daí, o app confere sozinho as obras novas e, a cada 30 dias, as que ainda podem mudar. Só os títulos são enviados, e dá para desligar no mesmo lugar.
+
+As listas de **Descobrir** e a busca por nomes brasileiros usam dados da [MangaBaka](https://mangabaka.org/), sob a licença [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.pt-br), que não permite uso comercial.
 
 As capas oficiais incluídas são creditadas em [capas.js](./capas.js). A leitura de arquivos Excel usa [fflate](./vendor/fflate-LICENSE.txt).
 

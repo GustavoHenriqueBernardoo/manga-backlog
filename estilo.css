@@ -284,16 +284,39 @@ dialog::backdrop { background: #000000b3; }
 #aviso-dados-manga:empty { margin-bottom: -0.5rem; }
 :is(#form-adicionar, #form-editar) .acoes-dialogo { border-top: 1px solid var(--traco-leve); }
 
+/* Descobrir. Só o título e "Fechar" ficam presos no alto, para sobrar tela no celular. */
+#dialog-descobrir { width: min(72rem, calc(100% - 2rem)); height: calc(100dvh - 3rem); max-height: none; padding: 0 1.5rem 1.25rem; }
+.topo-descobrir { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-inline: -1.5rem; padding: 1.1rem 1.5rem 0.75rem; background: var(--folha); }
+.topo-descobrir h2 { font-size: 1.9rem; line-height: 1.1; }
+#dialog-descobrir .abas-leitura { margin-bottom: 0.75rem; }
+.obras-descobrir { display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: 1.75rem 1.25rem; margin: 1rem 0 0; padding: 0; list-style: none; }
+.obras-descobrir li { display: grid; grid-template-rows: auto auto 1fr auto; min-width: 0; }
+.obras-descobrir .miniatura { width: 100%; }
+.obras-descobrir .titulo-entrada { margin: 0.65rem 0 0.2rem; font-stretch: 87.5%; }
+.obras-descobrir .generos { line-height: 1.4; overflow-wrap: anywhere; }
+.obras-descobrir button { margin-top: 0.6rem; }
+.na-colecao { display: grid; place-content: center; min-height: var(--alvo); margin-top: 0.6rem; font-size: 0.875rem; }
+.lancamentos { display: grid; gap: 0.6rem; max-width: 46rem; margin: 1rem 0 0; padding: 0; list-style: none; }
+.lancamentos a { display: block; padding: 0.7rem 1rem; border: 1px solid var(--traco-leve); border-radius: 0.4rem; background: var(--folha-alta); text-decoration: none; }
+.lancamentos a:hover { border-color: var(--grafite); }
+.lancamentos small { display: block; color: var(--grafite); font-size: 0.875rem; }
+.fim-descobrir { display: grid; justify-items: center; gap: 0.6rem; margin-top: 1.5rem; }
+:is(.credito, .rodape) { color: var(--grafite); font-size: 0.8125rem; }
+.credito { margin-top: 1.25rem; padding-top: 0.8rem; border-top: 1px solid var(--traco-leve); }
+.rodape { max-width: 70ch; margin-top: 3rem; }
+
 /* No computador, só para as obras abertas fora do catálogo. No celular, a janela ocupa a tela toda. */
 #detalhes-celular { width: min(30rem, calc(100% - 2rem)); max-height: calc(100dvh - 4rem); padding: 0; }
 html { scrollbar-gutter: stable; }
 body:has(:is(#detalhes-celular, #dialog-editar)[open]) { overflow: hidden; }
+body:has(#dialog-descobrir[open]) { overflow: hidden; }
 
 /* O mesmo limite de telaCompacta em app.js. Alvos de 44 px para o dedo. */
 @media (max-width: 55rem) {
   :root { --alvo: 2.75rem; }
   summary { padding-block: 0.75rem; }
   #detalhes-celular { inset: 0; margin: 0; width: 100%; max-width: none; height: 100dvh; max-height: none; border-radius: 0; }
+  #dialog-descobrir { inset: 0; margin: 0; width: 100%; max-width: none; height: 100dvh; border-radius: 0; }
   .area-catalogo { grid-template-columns: minmax(0, 1fr); }
   .leitura-atual .titulo-entrada { min-width: var(--alvo); min-height: var(--alvo); margin-block: -0.6rem -0.4rem; }
   .titulos-catalogo:not(.modo-capas) .entrada-catalogo { grid-template-columns: auto minmax(0, 1fr); gap: 0.15rem 0.9rem; }
@@ -306,7 +329,7 @@ body:has(:is(#detalhes-celular, #dialog-editar)[open]) { overflow: hidden; }
   .topo h1 { flex-basis: 100%; }
   .fundo-capas { height: 26rem; }
   .fundo-capas img { flex-basis: 9rem; width: 9rem; }
-  .modo-capas { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.75rem 1rem; }
+  :is(.modo-capas, .obras-descobrir) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.75rem 1rem; }
   .leitura-atual { grid-template-columns: 6.5rem minmax(0, 1fr); }
   .menu { --alto: 7rem; inset-inline: 1rem; width: auto; }
   .abas-leitura { gap: 0.4rem; }

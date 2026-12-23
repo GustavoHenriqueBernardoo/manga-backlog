@@ -28,7 +28,9 @@ function funcaoDoApp(nome) {
   return trecho[0];
 }
 
-const funcoesDoApp = ["buscarObrasKitsu", "tituloCorrespondente", "obraDoKitsu", "normalizarBusca"].map(funcaoDoApp).join("\n");
+const funcoesDoApp = [
+  "buscarObrasKitsu", "consultarKitsu", "consultarFonte", "exatasPrimeiro", "tituloCorrespondente", "obraDoKitsu", "notaDaFonte", "normalizarBusca",
+].map(funcaoDoApp).join("\n");
 
 /**
  * Cada chamada cria um ambiente novo, sem cache de consultas anteriores.

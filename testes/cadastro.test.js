@@ -81,8 +81,9 @@ function carregarApp(dados) {
  * Janela "Adicionar mangá" do app, com as buscas nas mãos do teste.
  * @param {(titulo: string, sinal: AbortSignal) => Promise<Record<string, any>[]>} buscarEdicoesDeCapa
  * @param {Record<string, any>} [obra] diferenças da obra encontrada no Kitsu
+ * @param {Record<string, any>} [ambiente] outras diferenças do app
  */
-function abrirCadastro(buscarEdicoesDeCapa, obra) {
+function abrirCadastro(buscarEdicoesDeCapa, obra, ambiente) {
   /** @type {Map<string, any>} */
   const elementos = new Map();
   const naPagina = (/** @type {string} */ seletor) => elementos.get(seletor) ?? elementos.set(seletor, new Elemento()).get(seletor);
@@ -97,19 +98,23 @@ function abrirCadastro(buscarEdicoesDeCapa, obra) {
     formularioAdicionar: { elements: campos }, dialogoAdicionar, colecaoSalva: null, clearTimeout() {},
     setTimeout: (/** @type {Function} */ acao) => { espera.agendada = acao; },
     seletorDeCapa: { rascunho: (/** @type {string} */ _titulo, /** @type {Function} */ aceitar) => { espera.aceitar = aceitar; } },
-    buscarObrasKitsu: async () => [obraDoKitsu(obra)], buscarEdicoesDeCapa,
+    buscarObrasKitsu: async () => [obraDoKitsu(obra)], buscarEdicoesDeCapa, ...ambiente,
   });
   naPagina("#capas-cadastro").hidden = true; // como no index.html
   const cadastro = pagina.configurarCadastroAssistido();
   const faixa = naPagina("#opcoes-capa-cadastro");
+  const buscarTitulo = async () => {
+    campos.titulo.value = "Ensaio";
+    campos.titulo.acionar("input");
+    await espera.agendada();
+  };
   const opcoes = () => faixa.children.map((/** @type {any} */ item) => item.firstElementChild);
   return {
     cadastro, campos, naPagina, opcoes, dialogoAdicionar,
+    buscarTitulo,
     /** Busca pelo título e escolhe a obra encontrada. */
     async escolherObra() {
-      campos.titulo.value = "Ensaio";
-      campos.titulo.acionar("input");
-      await espera.agendada();
+      await buscarTitulo();
       naPagina("#resultados-busca-manga").children[0].firstElementChild.acionar("click");
       await respirar();
     },
@@ -302,4 +307,36 @@ test("salvar grava a situação e a capa escolhidas, no formato de sempre", () =
     capa: capa.imagem, edicaoCapa: { rotulo: "Vol. 1 · Editora · Inglês · ISBN 9780000000000", fonte: capa.fonte },
   });
   assert.equal(app.mensagemLeitura.textContent, "Ensaio foi adicionado à coleção.");
+});
+
+test("CA-45: a lista mostra o nome procurado e, embaixo, o título que será gravado", async () => {
+  const obras = [obraDoKitsu({ nomeProcurado: "Ensaio do Céu", inicio: "1999-01-01", volumes: 3 }), obraDoKitsu({ title: "Outra" })];
+  const { campos, naPagina, escolherObra } = abrirCadastro(async () => [], undefined, { buscarObras: async () => ({ obras, semNomesBrasileiros: false }) });
+  await escolherObra();
+  const linhas = naPagina("#resultados-busca-manga").children.map((/** @type {any} */ item) => item.firstElementChild.children[1]);
+  assert.deepEqual(linhas.map((/** @type {any} */ linha) => [linha.texto, ...linha.children.map((/** @type {any} */ filho) => filho.texto)]),
+    [["Ensaio do Céu", "Ensaio Nihongo", "Mangá · 1999 · 3 vol."], ["Outra", "Mangá"]]);
+  assert.equal(campos.titulo.value, "Ensaio Nihongo", "O título gravado continua o do Kitsu.");
+});
+
+test("CA-43: quando só a Kitsu responde, a busca do cadastro diz", async () => {
+  /** @param {any} resposta @returns {Promise<string>} aviso mostrado depois da busca */
+  const buscar = async (resposta) => {
+    const { buscarTitulo, naPagina } = abrirCadastro(async () => [], undefined, { buscarObras: async () => resposta });
+    await buscarTitulo();
+    return naPagina("#estado-busca-manga").textContent;
+  };
+  assert.match(await buscar({ obras: [], semNomesBrasileiros: true }), /^Nenhuma obra encontrada. .* A busca por nomes brasileiros não respondeu; se a obra não aparecer, tente o nome original.$/);
+  assert.equal(await buscar({ obras: [], semNomesBrasileiros: false }), "Nenhuma obra encontrada. Você pode preencher os dados manualmente.");
+});
+
+test("CA-44 e CA-47: a obra escolhida em Descobrir preenche o cadastro com os dados e a fonte de sempre", async () => {
+  const { cadastro, campos, capas, naPagina } = abrirCadastro(async () => [edicao(1)]);
+  cadastro.reiniciar();
+  cadastro.escolher(obraDoKitsu({ volumes: 3, chapters: 30, status: "Complete", consultadaEm: "2026-12-23T10:00:00.000Z", atualizadaEm: null }));
+  await respirar();
+  assert.deepEqual(["titulo", "volumes", "capitulos", "publicacao", "tempo"].map((nome) => campos[nome].value), ["Ensaio Nihongo", "3", "30", "Complete", "2.5"]);
+  assert.deepEqual(JSON.parse(JSON.stringify(cadastro.fonte())), { provedor: "Kitsu", consultadaEm: "2026-12-23T10:00:00.000Z", atualizadaEm: null }, "A data é a da consulta, não a do clique.");
+  assert.deepEqual([capas(), cadastro.capa()], [["Vol. 1 · Inglês", "Volume não confirmado"], null]);
+  assert.equal(naPagina("#capas-cadastro").focado, 1);
 });
