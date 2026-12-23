@@ -28,10 +28,12 @@ const { createContext, runInContext } = require("node:vm");
  * @property {string} [conclusao]
  * @property {any} [conclusaoPessoal]
  * @property {any} [conferencia]
+ * @property {string} [capa]
  */
 
 const codigoApp = readFileSync(join(__dirname, "..", "app.js"), "utf8");
 const codigoContagens = readFileSync(join(__dirname, "..", "contagens.js"), "utf8");
+const codigoCapas = readFileSync(join(__dirname, "..", "capas.js"), "utf8");
 const pagina = readFileSync(join(__dirname, "..", "index.html"), "utf8");
 
 /** @param {string} nome @returns {string} */
@@ -42,12 +44,12 @@ function constanteDoApp(nome) {
 }
 
 // O app.js depende da página; por isso só as declarações são carregadas, sem executar o início do app.
-const constantes = ["publicacoes", "unidadesProgresso", "situacoesLeitura", "formatoBackup", "camposDaLeitura"].map(constanteDoApp);
+const constantes = ["publicacoes", "unidadesProgresso", "situacoesLeitura", "rotulosDeLeitura", "formatoBackup", "camposDaLeitura"].map(constanteDoApp);
 const funcoes = codigoApp.match(/^(?:async )?function \w+\([\s\S]*?^}/gm) ?? [];
 
 /** @returns {Record<string, any>} ambiente novo, com os dois arquivos carregados em separado, como na página */
 function carregarApp() {
-  const contexto = createContext({ crypto, performance, ultimoToque: 0 });
+  const contexto = createContext({ crypto, performance, ultimoToque: 0, abertosEm: 0 });
   runInContext(codigoContagens, contexto);
   runInContext([...constantes, ...funcoes].join("\n"), contexto);
   return contexto;
@@ -338,6 +340,16 @@ function abrirObra(obra, nosDetalhes = false) {
     /** @param {string} texto @param {number} [espera] */
     tocar: (texto, espera = 1000) => clicar(tela.passos.find((passo) => passo.texto === texto), espera),
     desfazer: (espera = 1000) => clicar(tela.desfazer, espera),
+    /** Muda a situação pela lista "Minha leitura". @param {string} situacao @param {Obra} [naTela] obra mostrada, se outra aba já mudou a salva */
+    escolher: (situacao, naTela = tela.salva.mangas[0]) => {
+      /** @type {Record<string, any>} */
+      const criados = {};
+      const criarElemento = () => ({ setAttribute() {}, append() {}, add() {}, addEventListener(/** @type {string} */ tipo, /** @type {Function} */ acao) { Object.assign(this, { [tipo]: acao }); } });
+      Object.assign(pagina, { document: { createElement: (/** @type {string} */ tag) => (criados[tag] = criarElemento()) }, Option: class {} });
+      pagina.criarEditorLeitura(naTela);
+      criados.select.value = situacao;
+      criados.form.submit({ preventDefault() {} });
+    },
   };
 }
 
@@ -429,6 +441,16 @@ test("um toque dado antes de o botão aparecer não vale para ele", async (t) =>
     assert.equal(atual().situacaoPessoal, undefined);
     tocar("Começar a ler", 500);
     assert.equal(atual().situacaoPessoal, "Lendo");
+  });
+  await t.test("segundo toque de quem abriu os detalhes de uma obra em leitura", () => {
+    const { pagina, atual, tocar } = abrirObra(porVolume("2"), true);
+    Object.assign(pagina, { titulos: { children: [] }, renderizarDetalhes() {}, posicionarDetalhes() {} });
+    pagina.abrirDetalhes(atual(), { closest: () => null });
+    tocar("+1 volume", 499);
+    assert.equal(atual().progresso?.valor, "2");
+    tocar("+1 volume", 1);
+    tocar("+1 volume", 150);
+    assert.equal(atual().progresso?.valor, "4", "Depois disso, os toques seguidos voltam a valer.");
   });
   await t.test("se o navegador desalinhar os dois relógios, o botão não fica travado", () => {
     const { pagina, atual, tocar } = abrirObra(porVolume("11"));
@@ -550,6 +572,24 @@ test("a conclusão de \"Terminei\" só vale com a obra em Lido", () => {
   assert.equal(app.dataConclusao({ ...obra, conclusaoPessoal: "2026-12-23", situacaoPessoal: "Lendo" }), "2020-02-01");
 });
 
+test("a data de \"Terminei\" não volta numa conclusão marcada depois pela lista", async (t) => {
+  await t.test("terminou, voltou a ler e marcou Lido pela lista", () => {
+    const { pagina, atual, tocar, escolher } = abrirObra(porVolume("12"));
+    tocar("Terminei");
+    assert.equal(pagina.dataConclusao(atual()), pagina.dataDeHoje());
+    escolher("Lendo");
+    escolher("Já li");
+    assert.deepEqual([atual().situacaoPessoal, pagina.dataConclusao(atual())], ["Já li", ""]);
+  });
+  await t.test("se outra aba acabou de terminar a obra, a data dela fica", () => {
+    const { atual, tocar, escolher } = abrirObra(porVolume("12"));
+    const naTela = atual();
+    tocar("Terminei");
+    escolher("Já li", naTela);
+    assert.equal(atual().conclusaoPessoal, app.dataDeHoje());
+  });
+});
+
 test("a data de conclusão passa pelo backup, e um valor estragado é recusado", () => {
   const lerCom = (/** @type {unknown} */ conclusaoPessoal) => app.lerBackup(JSON.stringify({
     formato: "manga-backlog:backup", versao: 1, colecao: { versao: 2, arquivo: "", mangas: [porVolume("2", { id: "a", conclusaoPessoal })] },
@@ -583,8 +623,9 @@ function abrirListas(obras) {
       criar: (/** @type {Obra} */ obra) => {
         const titulo = { onde, id: obra.id };
         const item = {
-          dataset: { id: obra.id }, obra, firstElementChild: titulo, querySelector: () => titulo, contains: (/** @type {any} */ outro) => outro === titulo,
+          dataset: { id: obra.id }, obra, miniatura: "", firstElementChild: titulo, contains: (/** @type {any} */ outro) => outro === titulo,
           replaceWith: (/** @type {any} */ novo) => { lista.children = lista.children.map((atual) => (atual === item ? novo : atual)); },
+          querySelector: (/** @type {string} */ seletor) => (seletor === ".miniatura" ? { replaceWith: (/** @type {string} */ nova) => { item.miniatura = nova; } } : titulo),
         };
         return item;
       },
@@ -599,12 +640,13 @@ function abrirListas(obras) {
   });
   titulos.replaceChildren(...obras.map(titulos.criar));
   pagina.mostrarLeiturasAtuais();
-  return { pagina, cartoes: () => leiturasAtuais.children, nosCartoes: () => leiturasAtuais.children.map((item) => item.dataset.id).join() };
+  return { pagina, entradas: () => titulos.children, cartoes: () => leiturasAtuais.children, nosCartoes: () => leiturasAtuais.children.map((item) => item.dataset.id).join() };
 }
 
 test("um passo no cartão não tira nenhum outro do lugar", () => {
   const [a, b, c] = ["a", "b", "c"].map((id) => porVolume("11", { id }));
-  const { pagina, cartoes, nosCartoes } = abrirListas([a, b, c, porVolume("1", { id: "d", situacao: "Próximos" })]);
+  const naoComecada = porVolume("1", { id: "d", situacao: "Próximos" });
+  const { pagina, cartoes, nosCartoes } = abrirListas([a, b, c, naoComecada]);
   const [primeiro, , terceiro] = cartoes();
   pagina.atualizarObraVisivel({ ...b, situacaoPessoal: "Já li" }, true);
   assert.equal(nosCartoes(), "a,b,c", "A obra terminada pelo cartão continua nele.");
@@ -612,15 +654,49 @@ test("um passo no cartão não tira nenhum outro do lugar", () => {
   assert.ok(cartoes()[0] === primeiro && cartoes()[2] === terceiro, "Os outros guardam o aviso e o Desfazer deles.");
   pagina.atualizarObraVisivel({ ...c, progresso: { unidade: "volume", valor: "12" } }, true);
   assert.equal(nosCartoes(), "a,b,c", "Sem isto, um segundo toque no \"+1\" cairia em outra obra.");
+  const antes = [...cartoes()];
+  pagina.atualizarObraVisivel({ ...naoComecada, situacaoPessoal: "Prioridade" });
+  assert.ok(antes.length === 3 && cartoes().every((cartao, indice) => cartao === antes[indice]), "Mudar uma obra fora da leitura também não mexe neles.");
 });
 
-test("uma capa preenchida em segundo plano não mexe nos cartões", () => {
-  const [a, b, c] = [porVolume("2", { id: "a" }), porVolume("12", { id: "b" }), porVolume("1", { id: "c", situacao: "Próximos" })];
-  const { pagina, cartoes } = abrirListas([a, b, c]);
+test("Preencher capas verificadas troca só a imagem, sem refazer cartões, botões nem detalhes", async () => {
+  const [a, b] = [porVolume("2", { id: "a", titulo: "Ensaio A" }), porVolume("12", { id: "b", titulo: "Ensaio B" })];
+  const { pagina, entradas, cartoes } = abrirListas([a, b]);
   pagina.atualizarObraVisivel({ ...b, situacaoPessoal: "Já li" }, true);
-  const antes = [...cartoes()];
-  pagina.atualizarObraVisivel({ ...c, capa: "https://covers.openlibrary.org/b/id/1-L.jpg" });
-  assert.ok(cartoes().length === 2 && cartoes().every((cartao, indice) => cartao === antes[indice]));
+  const antes = [...entradas(), ...cartoes()];
+  const [capaA, capaB] = [1, 2].map((numero) => `https://covers.openlibrary.org/b/id/${numero}-M.jpg?default=false`);
+  const criarElemento = () => ({ addEventListener(/** @type {string} */ tipo, /** @type {Function} */ acao) { Object.assign(this, { [tipo]: acao }); } });
+  /** @type {Map<string, any>} */
+  const elementos = new Map();
+  const elemento = (/** @type {string} */ seletor) => elementos.get(seletor)
+    ?? elementos.set(seletor, { ...criarElemento(), elements: { termo: criarElemento(), pendente: criarElemento() } }).get(seletor);
+  const detalhes = { miniatura: "", refeitos: 0, fundos: 0, /** @type {string[]} */ pendentes: [] };
+  runInContext(codigoCapas, pagina);
+  Object.assign(pagina, {
+    document: { querySelector: elemento }, URL, AbortController, capasIndisponiveis: new Map(), importacaoAtual: 0, podeSalvar: true, importando: false, colecaoEmPrevia: null,
+    obraAberta: a, abertosPelaLeitura: true, origemDetalhes: cartoes()[0].firstElementChild,
+    detalhesObra: { querySelector: () => ({ replaceWith: (/** @type {string} */ nova) => { detalhes.miniatura = nova; } }) },
+    renderizarDetalhes: () => { detalhes.refeitos += 1; }, atualizarFundo: () => { detalhes.fundos += 1; },
+    miniaturaDaObra: (/** @type {Obra} */ obra) => obra.capa, verificarImagemDeCapa: async () => true, primeiroVolumeSemAmbiguidade: (/** @type {any[]} */ [edicao]) => edicao,
+    buscarEdicoesDeCapa: async (/** @type {string} */ titulo) => {
+      detalhes.pendentes.push(elemento("#revisar-capas").textContent);
+      return [{ imagem: titulo === "Ensaio A" ? capaA : capaB, volume: 1 }];
+    },
+    editarObraSalva: (/** @type {string} */ id, /** @type {(obra: Obra) => void} */ editar) => {
+      const salva = structuredClone(pagina.catalogo.find((/** @type {Obra} */ obra) => obra.id === id));
+      editar(salva);
+      return salva;
+    },
+  });
+  pagina.seletorDeCapa = pagina.configurarSeletorDeCapa();
+  await elemento("#preencher-capas").click();
+  assert.match(elemento("#progresso-capas").textContent, /^Capas de volume 1 preenchidas: 2\. Títulos ainda pendentes: 0\.$/);
+  assert.deepEqual(detalhes, { miniatura: capaA, refeitos: 0, fundos: 2, pendentes: ["Revisar capas pendentes (2)", "Revisar capas pendentes (1)"] });
+  const depois = [...entradas(), ...cartoes()];
+  assert.ok(depois.length === 4 && depois.every((item, indice) => item === antes[indice]), "Refazer um cartão apagaria o Desfazer e o foco dele.");
+  assert.deepEqual(depois.map((item) => item.miniatura), [capaA, capaB, capaA, capaB]);
+  assert.deepEqual(depois.map((item) => item.obra.capa), [capaA, capaB, capaA, capaB], "Os botões abrem a obra já com a capa.");
+  assert.equal(pagina.origemDetalhes, cartoes()[0].firstElementChild, "Ao fechar a janela, o foco ainda tem para onde voltar.");
 });
 
 test("fora do cartão, a obra começada entra em Continuar lendo e a terminada sai", () => {

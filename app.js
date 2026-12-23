@@ -73,6 +73,7 @@ let catalogoEditavel = false;
 let obraAberta = null;
 let origemDetalhes = null;
 let abertosPelaLeitura = false;
+let abertosEm = 0;
 let ultimoToque = 0;
 const capasIndisponiveis = new Map();
 const cadastroAssistido = configurarCadastroAssistido();
@@ -895,15 +896,14 @@ function configurarSeletorDeCapa() {
           continue;
         }
         let alterada = false;
-        const atual = editarObraSalva(manga.id, (recente) => {
+        editarObraSalva(manga.id, (recente) => {
           if (recente.titulo !== manga.titulo || !podePreencher(recente)) return;
           aplicarCapaEscolhida(recente, edicao);
           alterada = true;
         });
         if (alterada) {
           resultadosLote.gravadas += 1;
-          atualizarObraVisivel(atual);
-          if (obraAberta?.id === atual.id) renderizarDetalhes();
+          atualizarCapaVisivel(manga.id, edicao);
         } else resultadosLote.ignoradas += 1;
       }
     } catch {
@@ -1705,15 +1705,17 @@ function criarFim(manga, classe) {
  * o botão ignora o toque a menos de meio segundo do anterior ou da hora em que ele surgiu: era para o botão de antes.
  * A contagem de cliques do navegador (`detail`) não serve, porque no celular pode voltar a 1 no meio de uma sequência.
  * @param {string} passo @param {string} texto @param {(evento: MouseEvent) => void} acao @param {string} classe
- * @param {boolean} [aceitaSeguidos] só no "+1" de quem já tem progresso, para avançar vários capítulos
+ * @param {boolean} [aceitaSeguidos] só no "+1" de quem já tem progresso, para avançar vários capítulos.
+ *   Ele ignora apenas o segundo toque de quem acabou de abrir os detalhes.
  * @returns {HTMLButtonElement}
  */
 function criarBotaoDePasso(passo, texto, acao, classe, aceitaSeguidos = false) {
   const surgiu = performance.now();
   const botao = criarBotao(texto, (evento) => {
-    const seguido = [ultimoToque, surgiu].some((antes) => Math.abs(evento.timeStamp - antes) < 500);
+    const anteriores = aceitaSeguidos ? [abertosEm] : [ultimoToque, surgiu];
+    const seguido = anteriores.some((antes) => Math.abs(evento.timeStamp - antes) < 500);
     ultimoToque = evento.timeStamp;
-    if (!seguido || aceitaSeguidos) acao(evento);
+    if (!seguido) acao(evento);
   }, classe);
   botao.dataset.passo = passo;
   return botao;
@@ -1825,10 +1827,27 @@ function atualizarObraVisivel(obra, peloCartao = false) {
   }
 }
 
+/**
+ * Mostra uma capa achada em segundo plano. Só a imagem é trocada, porque a pessoa pode estar usando os botões ou digitando.
+ * @param {string} id @param {Record<string, any>} edicao capa já gravada na obra
+ */
+function atualizarCapaVisivel(id, edicao) {
+  const manga = catalogo.find((item) => item.id === id);
+  // Os botões da tela guardam este mesmo objeto; por isso ele é alterado, e não trocado.
+  aplicarCapaEscolhida(manga, edicao);
+  const entrada = [...titulos.children].find((item) => item.dataset.id === id);
+  for (const lugar of [entrada, cartaoDaObra(id), obraAberta?.id === id && detalhesObra]) {
+    if (lugar) lugar.querySelector(".miniatura").replaceWith(miniaturaDaObra(manga));
+  }
+  seletorDeCapa.atualizarPendencias();
+  atualizarFundo();
+}
+
 function abrirDetalhes(manga, origem) {
   obraAberta = manga;
   origemDetalhes = origem;
   abertosPelaLeitura = !!origem.closest(".leitura-atual");
+  abertosEm = performance.now();
   for (const entrada of titulos.children) {
     entrada.firstElementChild.setAttribute("aria-expanded", String(catalogoEditavel ? entrada.dataset.id === manga.id : entrada.contains(origem)));
   }
@@ -2163,7 +2182,11 @@ function criarEditorLeitura(manga) {
     const novaSituacao = seletor.value;
     if (!situacoesLeitura.includes(novaSituacao) || novaSituacao === anterior) return;
     try {
-      const obra = editarObraSalva(manga.id, (atual) => { atual.situacaoPessoal = novaSituacao; });
+      const obra = editarObraSalva(manga.id, (atual) => {
+        // Fora de "Lido", a data guardada por "Terminei" é de uma leitura anterior; a lista não diz quando foi a nova.
+        if (situacaoAtual(atual) !== "Já li") delete atual.conclusaoPessoal;
+        atual.situacaoPessoal = novaSituacao;
+      });
       atualizarObraVisivel(obra);
       renderizarDetalhes();
       detalhesObra.querySelector(".editor-leitura select").focus({ preventScroll: true });
