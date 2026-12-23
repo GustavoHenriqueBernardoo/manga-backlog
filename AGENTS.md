@@ -35,7 +35,7 @@ Codex e Claude Code seguem as regras globais de papéis, subagentes, Juiz e troc
 
 - O commit local na `develop` segue a autorização permanente das regras globais. Merge, push e publicação dependem de autorização do usuário.
 - As duas ferramentas não alteram esta pasta ao mesmo tempo. A troca acontece depois de um commit.
-- Proponha revisão independente para mudanças com risco relevante a dados, persistência, backups, importação, segurança, integrações, fluxos essenciais ou regras de negócio. Um parecer APROVADO não substitui decisões reservadas ao usuário.
+- O Juiz segue a regra global. Um parecer APROVADO não substitui decisões reservadas ao usuário.
 - Preserve coleção, backups, formatos antigos e comportamentos fora do escopo.
 - Consulte [PROGRESSO.md](PROGRESSO.md) antes de retomar um trabalho e atualize-o uma vez por etapa, reutilizando a entrada da mesma etapa. Registre também impedimentos e pendências. Toda a memória técnica fica nele.
 - Não registre coleções pessoais, backups, credenciais ou informações confidenciais.
