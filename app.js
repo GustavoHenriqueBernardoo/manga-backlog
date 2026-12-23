@@ -8,6 +8,7 @@ const resumo = document.querySelector("#resumo");
 const titulos = document.querySelector("#titulos");
 const buscaTitulo = document.querySelector("#busca-titulo");
 const filtroLeitura = document.querySelector("#filtro-leitura");
+const abasLeitura = document.querySelector("#abas-leitura");
 const filtroPublicacao = document.querySelector("#filtro-publicacao");
 const filtroTempo = document.querySelector("#filtro-tempo");
 const botaoLimparFiltros = document.querySelector("#limpar-filtros");
@@ -21,6 +22,7 @@ const detalhesDesktop = document.querySelector("#detalhes-desktop");
 const detalhesCelular = document.querySelector("#detalhes-celular");
 const detalhesObra = document.querySelector("#detalhes-obra");
 const telaCompacta = matchMedia("(max-width: 55rem)");
+const fundoCapas = document.querySelector("#fundo-capas");
 const modoLista = document.querySelector("#modo-lista");
 const modoCapas = document.querySelector("#modo-capas");
 const avisoEndereco = document.querySelector("#aviso-endereco");
@@ -39,6 +41,7 @@ const formularioRemover = document.querySelector("#form-remover");
 const avisoRemover = document.querySelector("#aviso-remover");
 const erroRemover = document.querySelector("#erro-remover");
 const situacoesLeitura = ["Já li", "Prioridade", "Próximos", "Sem classificação", "Lendo"];
+const gruposDeLeitura = { "quero-ler": ["Prioridade", "Próximos"] };
 const publicacoes = {
   complete: { rotulo: "Concluída", valor: "Complete", aliases: ["complete", "finished", "concluida"] },
   ongoing: { rotulo: "Em andamento", valor: "Ongoing", aliases: ["ongoing", "publishing", "em andamento"] },
@@ -85,6 +88,12 @@ for (const situacao of situacoesLeitura) {
 }
 buscaTitulo.addEventListener("input", atualizarCatalogo);
 filtroLeitura.addEventListener("change", atualizarCatalogo);
+for (const aba of abasLeitura.children) {
+  aba.addEventListener("click", () => {
+    filtroLeitura.value = aba.dataset.leitura;
+    atualizarCatalogo();
+  });
+}
 filtroPublicacao.addEventListener("change", atualizarCatalogo);
 filtroTempo.addEventListener("input", atualizarCatalogo);
 botaoLimparFiltros.addEventListener("click", limparFiltros);
@@ -1482,15 +1491,41 @@ function resumoProgresso(manga, comTempo = true) {
   return bloco;
 }
 
+/**
+ * Capas do fundo da página: primeiro as das obras em leitura, depois as demais, sem repetir.
+ * @param {Record<string, any>[]} mangas @returns {string[]} endereços já aceitos pelo catálogo, no máximo dez
+ */
+function capasDoFundo(mangas) {
+  const lendo = mangas.filter((manga) => situacaoAtual(manga) === "Lendo");
+  return [...new Set([...lendo, ...mangas].map(enderecoDaCapa).filter(Boolean))].slice(0, 10);
+}
+
+/** Refaz o fundo só quando as capas mudam. É decoração: uma imagem que falha apenas sai. */
+function atualizarFundo() {
+  const enderecos = capasDoFundo(catalogo);
+  if (fundoCapas.dataset.capas === enderecos.join(" ")) return;
+  fundoCapas.dataset.capas = enderecos.join(" ");
+  fundoCapas.hidden = !enderecos.length;
+  fundoCapas.replaceChildren(...enderecos.map((endereco) => {
+    const imagem = document.createElement("img");
+    imagem.alt = "";
+    imagem.referrerPolicy = "no-referrer";
+    imagem.addEventListener("error", () => imagem.remove(), { once: true });
+    imagem.src = endereco;
+    return imagem;
+  }));
+}
+
 function mostrarLeiturasAtuais() {
+  atualizarFundo();
   const lendo = catalogoEditavel ? catalogo.filter((manga) => situacaoAtual(manga) === "Lendo") : [];
   continuarLendo.hidden = !lendo.length;
   leiturasAtuais.replaceChildren(...lendo.map((manga) => {
     const item = document.createElement("li");
-    item.className = "painel leitura-atual";
+    item.className = "leitura-atual";
     item.dataset.id = manga.id;
     const abrir = criarBotao(manga.titulo, () => abrirDetalhes(manga, abrir), "titulo-entrada");
-    const ficha = document.createElement("div");
+    const ficha = criarTexto("div", "", "ficha-leitura");
     ficha.append(criarBotao("Editar progresso", (evento) => {
       abrirEditorProgresso(manga, evento.currentTarget).valor.focus();
     }, "editar-atalho"));
@@ -2300,6 +2335,11 @@ function limparFiltros() {
   atualizarCatalogo();
 }
 
+/** @param {string} filtro situação, grupo de situações ou vazio @param {string} situacao @returns {boolean} */
+function atendeAoFiltroDeLeitura(filtro, situacao) {
+  return !filtro || (gruposDeLeitura[filtro] ?? [filtro]).includes(situacao);
+}
+
 function atualizarCatalogo() {
   if (avisoDeCadastro) {
     mensagemLeitura.textContent = "";
@@ -2307,6 +2347,7 @@ function atualizarCatalogo() {
   }
   const busca = normalizarBusca(buscaTitulo.value);
   const leitura = filtroLeitura.value;
+  for (const aba of abasLeitura.children) aba.setAttribute("aria-pressed", String(aba.dataset.leitura === leitura));
   const publicacao = filtroPublicacao.value;
   const limite = filtroTempo.value === "" ? null : filtroTempo.valueAsNumber;
   const tempoValido = filtroTempo.validity.valid;
@@ -2316,7 +2357,7 @@ function atualizarCatalogo() {
 
   for (const linha of titulos.children) {
     const correspondeAoTitulo = linha.dataset.titulo.includes(busca);
-    const correspondeALeitura = !leitura || linha.dataset.leitura === leitura;
+    const correspondeALeitura = atendeAoFiltroDeLeitura(leitura, linha.dataset.leitura);
     const correspondeAPublicacao = !publicacao || linha.dataset.publicacao === publicacao;
     const horas = linha.dataset.tempoMaximo;
     const cabeNoTempo = limite === null || (horas !== "" && Number(horas) <= limite);

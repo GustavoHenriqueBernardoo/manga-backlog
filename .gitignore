@@ -16,3 +16,6 @@ node_modules/
 *.log
 Thumbs.db
 Desktop.ini
+
+# Fotos de tela do ensaio de design: ficam só neste computador
+/docs/design/

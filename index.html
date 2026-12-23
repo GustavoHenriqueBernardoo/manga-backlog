@@ -12,15 +12,16 @@
   <script src="app.js" defer></script>
 </head>
 <body>
+  <div id="fundo-capas" class="fundo-capas" aria-hidden="true" hidden></div>
   <main class="pagina">
     <header class="topo">
-      <span class="marca" aria-hidden="true">MB</span>
       <h1>Manga Backlog</h1>
       <button id="adicionar-manga" type="button" hidden>Adicionar mangá</button>
       <button id="abrir-backup" type="button" hidden>Backup e restauração</button>
     </header>
 
-    <details class="painel importacao" id="painel-importacao" open>
+    <div class="barra-colecao">
+    <details class="importacao" id="painel-importacao" open>
       <summary>Importar planilha Excel</summary>
       <p>Selecione uma planilha para conferir a coleção da aba <strong>V2</strong>.</p>
       <label class="botao-arquivo">
@@ -30,8 +31,8 @@
       <p class="privacidade">A planilha não é enviada nem alterada. A coleção só é gravada neste navegador quando você escolhe salvar.</p>
       <p id="aviso-endereco" class="privacidade" hidden>Este endereço permite apenas pré-visualizar a planilha. Para salvar, use a versão publicada no GitHub Pages ou abra o app local pelo atalho Abrir Manga Backlog.</p>
     </details>
-
     <p id="mensagem" role="status"></p>
+    </div>
     <p id="erro" role="alert" hidden></p>
 
     <section id="previa" aria-labelledby="titulo-previa" hidden>
@@ -42,19 +43,29 @@
       <div class="area-catalogo">
       <div class="colecao">
         <header class="cabecalho-catalogo">
-        <h2 id="titulo-previa">Títulos na aba V2</h2>
-          <button id="revisar-capas" type="button" hidden>Revisar capas pendentes</button>
-          <button id="preencher-capas" type="button" hidden>Preencher capas verificadas</button>
-          <button id="conferir-contagens" type="button" hidden>Conferir volumes e capítulos</button>
+          <h2 id="titulo-previa">Títulos na aba V2</h2>
           <div class="modos-catalogo" role="group" aria-label="Visualização do catálogo">
-            <button id="modo-lista" type="button" aria-pressed="true">Lista</button>
-            <button id="modo-capas" type="button" aria-pressed="false">Capas</button>
+            <button id="modo-lista" type="button" aria-pressed="false">Lista</button>
+            <button id="modo-capas" type="button" aria-pressed="true">Capas</button>
           </div>
         </header>
         <div id="acoes-previa" class="controles-catalogo" hidden>
           <p id="aviso-substituicao" hidden>A coleção salva, suas situações de leitura e seu progresso serão substituídos por esta prévia. A planilha original não será alterada.</p>
           <button id="salvar-colecao" type="button">Salvar coleção</button>
           <button id="voltar-colecao" type="button" hidden>Voltar à coleção salva</button>
+        </div>
+        <div class="barra-catalogo">
+          <div class="abas-leitura" id="abas-leitura" role="group" aria-label="Filtrar por leitura">
+            <button type="button" data-leitura="" aria-pressed="true">Todos</button>
+            <button type="button" data-leitura="Lendo" aria-pressed="false">Lendo</button>
+            <button type="button" data-leitura="quero-ler" aria-pressed="false">Quero ler</button>
+            <button type="button" data-leitura="Já li" aria-pressed="false">Lido</button>
+          </div>
+          <div class="cuidados-colecao">
+            <button id="revisar-capas" type="button" hidden>Revisar capas pendentes</button>
+            <button id="preencher-capas" type="button" hidden>Preencher capas verificadas</button>
+            <button id="conferir-contagens" type="button" hidden>Conferir volumes e capítulos</button>
+          </div>
         </div>
         <div class="controles-catalogo">
           <label for="busca-titulo">Buscar por título
@@ -63,6 +74,7 @@
           <label for="filtro-leitura">Situação de leitura
             <select id="filtro-leitura">
               <option value="">Todas</option>
+              <option value="quero-ler">Quero ler (Prioridade e Próximos)</option>
             </select>
           </label>
           <label for="filtro-publicacao">Publicação
@@ -83,7 +95,7 @@
         <p id="mensagem-leitura" role="status"></p>
         <p id="progresso-capas" role="status" hidden></p>
         <p id="progresso-contagens" role="status" hidden></p>
-        <ul id="titulos" class="titulos-catalogo" aria-label="Títulos do catálogo"></ul>
+        <ul id="titulos" class="titulos-catalogo modo-capas" aria-label="Títulos do catálogo"></ul>
         <details class="resumo-colecao"><summary>Resumo da coleção</summary><dl class="resumo" id="resumo"></dl></details>
       </div>
       <aside id="detalhes-desktop" class="painel detalhes-desktop" aria-labelledby="titulo-detalhes" hidden>
