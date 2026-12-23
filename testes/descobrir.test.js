@@ -49,6 +49,8 @@ function carregarApp({ mangaBaka = () => fora(), busca = () => fora(), codigos =
   const pedidos = [];
   /** @type {number[]} */
   const prazos = [];
+  /** @type {Map<number, () => void>} */
+  const vencer = new Map();
   const fetch = async (/** @type {URL} */ endereco, /** @type {Dados} */ opcoes) => {
     const parametros = Object.fromEntries(endereco.searchParams);
     const fonte = { "api.mangabaka.org": "MangaBaka", "kitsu.app": "Kitsu" }[endereco.host] ?? endereco.host;
@@ -62,12 +64,17 @@ function carregarApp({ mangaBaka = () => fora(), busca = () => fora(), codigos =
       return { ok: false, status: falha.status, json: async () => ({}) };
     }
   };
-  const sinais = { any: AbortSignal.any.bind(AbortSignal), timeout: (/** @type {number} */ ms) => { prazos.push(ms); return new AbortController().signal; } };
+  const sinais = { any: AbortSignal.any.bind(AbortSignal), timeout: (/** @type {number} */ ms) => {
+    const controle = new AbortController();
+    prazos.push(ms);
+    vencer.set(ms, () => controle.abort());
+    return controle.signal;
+  } };
   const contexto = createContext({ URL, URLSearchParams, AbortController, AbortSignal: sinais, structuredClone, crypto, Date, fetch, performance: { now: () => 0 }, ultimoToque: -1000 });
   for (const codigo of [codigoCapas, codigoContagens, [...constantes, ...funcoes].join("\n")]) runInContext(codigo, contexto);
   /** @type {Dados} */
   const app = Object.assign(contexto, ambiente);
-  return { app, pedidos, prazos, sinal: new AbortController().signal };
+  return { app, pedidos, prazos, vencer, sinal: new AbortController().signal };
 }
 
 /** Responde por código com as obras dadas. @param {Dados[]} obras @returns {Responder} */
@@ -89,7 +96,7 @@ test("CA-45: a obra achada pelo nome brasileiro vem com os dados e o título da 
   const [daMangaBaka] = pedidos.filter(({ fonte }) => fonte === "MangaBaka");
   // Sem o filtro de tipo, manhwa e romance continuam sendo achados no cadastro, como antes.
   assert.deepEqual(daMangaBaka.parametros, { not_content_rating: "pornographic", q: "ensaios do ceu", limit: "8" });
-  assert.deepEqual(prazos.toSorted((a, b) => a - b), [5000, 12000, 12000], "A MangaBaka lenta não segura a busca que já funcionava.");
+  assert.deepEqual(prazos.toSorted((a, b) => a - b), [6000, 12000, 12000, 12000], "Os nomes brasileiros têm um prazo só, para não segurar a busca que já funcionava.");
 });
 
 test("CA-45: a busca junta as duas fontes sem repetir, com o título exato na frente", async (t) => {
@@ -143,6 +150,35 @@ test("CA-43 e CA-45: sem a MangaBaka, a busca é a de antes", async (t) => {
     const { app, sinal } = carregarApp({ mangaBaka: () => [naMangaBaka(1)], codigos: porCodigo(daKitsu) });
     await assert.rejects(app.buscarObras("Ensaio", sinal), /Fonte indisponível/);
   });
+});
+
+test("CA-45: os nomes brasileiros demoram no máximo o prazo deles, e fechar a janela interrompe tudo", async (t) => {
+  /** @type {Responder} responde só quando a consulta é interrompida */
+  const parada = (_endereco, { signal }) => new Promise((_resolver, recusar) => { signal.addEventListener("abort", () => recusar(new Error("interrompida"))); });
+  const daKitsu = [naKitsu(2, "Ensaio")];
+  for (const [caso, fontes] of /** @type {[string, Parameters<typeof carregarApp>[0]][]} */ ([
+    ["na MangaBaka", { mangaBaka: parada }], ["nos dados da Kitsu", { mangaBaka: () => [naMangaBaka(1)], codigos: parada }],
+  ])) {
+    await t.test(`parou ${caso}: o prazo vence, e fica a busca da Kitsu`, async () => {
+      const { app, vencer, sinal } = carregarApp({ busca: () => daKitsu, ...fontes });
+      const busca = app.buscarObras("Ensaio", sinal);
+      await respirar();
+      const vence = vencer.get(6000);
+      assert.ok(vence, "Sem o prazo, a busca esperaria para sempre.");
+      vence();
+      const { obras, semNomesBrasileiros } = await busca;
+      igual([obras.map((/** @type {Dados} */ { title }) => title), semNomesBrasileiros], [["Ensaio"], true]);
+    });
+    await t.test(`parou ${caso}: a pessoa fecha a janela`, async () => {
+      const controle = new AbortController();
+      const { app, pedidos } = carregarApp({ busca: () => daKitsu, ...fontes });
+      const busca = app.buscarObras("Ensaio", controle.signal);
+      await respirar();
+      controle.abort();
+      assert.ok(pedidos.every(({ opcoes }) => opcoes.signal.aborted));
+      await busca;
+    });
+  }
 });
 
 test("o nome em português só aparece quando ajuda a reconhecer a obra", () => {
@@ -519,6 +555,41 @@ test("CA-44: obra da coleção aparece marcada, por qualquer um dos seus nomes",
   janela.app.colecaoSalva = null;
   await janela.abrir();
   assert.deepEqual(janela.acoes(), Array(4).fill("Quero ler"));
+});
+
+test("DEF-23: obra salva com os dois nomes juntos também aparece marcada", async () => {
+  const obras = [["My Hero Academia", "Boku no Hero Academia"], ["Cardcaptor Sakura"], ["Boku no Hero Academia: Smash!!"]]
+    .map(([title, ...outrosTitulos], i) => ({ ...paginaFicticia(1).obras[0], id: String(i), title, outrosTitulos }));
+  const janela = abrirJanela(() => ({ obras, fonte: "Kitsu", temMais: false }), ["🆕 My Hero Academia (Boku no Hero Academia)", "Sakura Cardcaptor"]);
+  await janela.abrir();
+  assert.deepEqual(janela.acoes(), ["Na sua coleção", "Na sua coleção", "Quero ler"]);
+});
+
+test("DEF-24: se a MangaBaka cai no meio da lista, a tela não culpa a internet", async () => {
+  let cair = false;
+  const janela = abrirJanela((_lista, numero) => { if (cair) throw new Error("fora do ar"); return paginaFicticia(numero); });
+  await janela.abrir();
+  cair = true;
+  await janela.pedirMais();
+  assert.equal(janela.estado(), "Uma das fontes não respondeu. Confira a internet e tente de novo; se continuar, feche e abra Descobrir para refazer a lista.");
+  assert.deepEqual([janela.titulos().length, janela.mais.textContent], [2, "Tentar de novo"], "O que já veio fica.");
+  janela.fechar();
+  cair = false;
+  await janela.abrir();
+  assert.deepEqual([janela.pedidos.at(-1), janela.estado(), janela.titulos().length], [["populares", 1, ""], "2 obras", 2], "Fechar e abrir refaz a lista, com a reserva à mão.");
+});
+
+test("tentar de novo pelo teclado não perde o foco, e ele segue para a primeira obra", async () => {
+  let cair = true;
+  /** @type {boolean[]} */
+  const escondido = [];
+  const janela = abrirJanela((_lista, numero) => { escondido.push(janela.mais.hidden); if (cair) throw new Error("sem rede"); return paginaFicticia(numero); });
+  await janela.abrir();
+  janela.mais.focus();
+  cair = false;
+  await janela.pedirMais();
+  assert.deepEqual(escondido, [true, false], "Escondido na primeira busca; à vista enquanto tem o foco.");
+  assert.equal(Elemento.emFoco, janela.cartoes()[0].lastElementChild);
 });
 
 test("CA-44: Quero ler só abre o cadastro; a marca vem depois de salvar", async () => {

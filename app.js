@@ -917,14 +917,14 @@ function descreverCapa(capa) {
 
 /**
  * Consulta uma fonte pública, sem cookies nem o endereço da página. Ela ainda vê o IP e o site de onde vem o pedido, como em qualquer consulta.
- * @param {string} endereco @param {Record<string, string>} parametros @param {AbortSignal} sinal @param {number} [prazo] em ms
+ * @param {string} endereco @param {Record<string, string>} parametros @param {AbortSignal} sinal
  * @returns {Promise<Record<string, any>>} a resposta, com as obras em `data`
  */
-async function consultarFonte(endereco, parametros, sinal, prazo = 12000) {
+async function consultarFonte(endereco, parametros, sinal) {
   const url = new URL(endereco);
   url.search = String(new URLSearchParams(parametros));
   const resposta = await fetch(url, {
-    signal: AbortSignal.any([sinal, AbortSignal.timeout(prazo)]),
+    signal: AbortSignal.any([sinal, AbortSignal.timeout(12000)]),
     credentials: "omit",
     referrerPolicy: "no-referrer",
   });
@@ -957,10 +957,7 @@ function exatasPrimeiro(obras, termo) {
  * @returns {Promise<{obras: Record<string, any>[], semNomesBrasileiros: boolean}>}
  */
 async function buscarObras(termo, sinal) {
-  const [daKitsu, achadas] = await Promise.all([
-    buscarObrasKitsu(termo, sinal),
-    consultarMangaBaka({ q: termo, limit: "8" }, sinal, 5000).then(({ registros }) => completarNaKitsu(registros, sinal)).catch(() => null),
-  ]);
+  const [daKitsu, achadas] = await Promise.all([buscarObrasKitsu(termo, sinal), buscarNaMangaBaka(termo, sinal).catch(() => null)]);
   if (!achadas?.length) return { obras: daKitsu, semNomesBrasileiros: !achadas };
   const palavras = normalizarBusca(termo).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   // A Kitsu completa a resposta com obras de nome distante; ao lado das certas, elas só atrapalhariam.
@@ -972,6 +969,14 @@ async function buscarObras(termo, sinal) {
   const obras = achadas.map((obra) => ({ ...obra, nomeProcurado: nomeProcurado(obra, termo) }));
   obras.push(...daKitsu.filter((obra) => (!soParecidas || parecida(obra)) && !achadas.some(({ id }) => id === obra.id)));
   return { obras: exatasPrimeiro(obras, termo), semNomesBrasileiros: false };
+}
+
+/** @param {string} termo @param {AbortSignal} sinal @returns {Promise<Record<string, any>[]>} */
+async function buscarNaMangaBaka(termo, sinal) {
+  // Um prazo só para os dois passos: os nomes brasileiros não podem segurar a busca da Kitsu.
+  const prazo = AbortSignal.any([sinal, AbortSignal.timeout(6000)]);
+  const { registros } = await consultarMangaBaka({ q: termo, limit: "8" }, prazo);
+  return completarNaKitsu(registros, prazo);
 }
 
 /**
@@ -986,13 +991,13 @@ function nomeProcurado({ title, emPortugues }, termo) {
 
 /**
  * Obras da MangaBaka que têm código na Kitsu, de onde saem a capa e os dados. Ficam de fora as que ela marca como pornográficas.
- * @param {Record<string, string>} parametros @param {AbortSignal} sinal @param {number} [prazo] em ms
+ * @param {Record<string, string>} parametros @param {AbortSignal} sinal
  * @returns {Promise<{registros: Record<string, any>[], temMais: boolean}>}
  */
-async function consultarMangaBaka(parametros, sinal, prazo) {
+async function consultarMangaBaka(parametros, sinal) {
   const { data, pagination } = await consultarFonte("https://api.mangabaka.org/v1/series/search", {
     not_content_rating: "pornographic", ...parametros,
-  }, sinal, prazo);
+  }, sinal);
   return { registros: data.map(lerRegistroDaMangaBaka).filter(Boolean), temMais: !!pagination?.next };
 }
 
@@ -1167,10 +1172,12 @@ function configurarDescobrir() {
     explicacao.textContent = lista.fonte === "Kitsu" ? reserva : medida;
     const quantidade = lista.cartoes.length;
     estado.textContent = lista.carregando ? "Buscando obras…"
-      : lista.falhou ? "Não foi possível buscar as obras. Confira a internet e tente de novo."
-        : quantidade ? `${quantidade} obras` : "Nenhuma obra encontrada.";
+      : lista.falhou && quantidade ? "Uma das fontes não respondeu. Confira a internet e tente de novo; se continuar, feche e abra Descobrir para refazer a lista."
+        : lista.falhou ? "Não foi possível buscar as obras. Confira a internet e tente de novo."
+          : quantidade ? `${quantidade} obras` : "Nenhuma obra encontrada.";
     mais.textContent = lista.falhou ? "Tentar de novo" : "Ver mais";
-    mais.hidden = !lista.falhou && !(lista.temMais && quantidade);
+    // Enquanto tenta de novo, o botão em foco não some, para o teclado não perder o lugar.
+    mais.hidden = !lista.falhou && !(lista.temMais && (quantidade || document.activeElement === mais));
   }
 
   /**
@@ -1191,9 +1198,9 @@ function configurarDescobrir() {
     return cartao;
   }
 
-  /** @returns {Set<string>} títulos da coleção, prontos para comparar */
+  /** @returns {Set<string>} títulos da coleção, prontos para comparar; o que junta dois nomes vale como na busca de capas */
   function titulosDaColecao() {
-    return new Set((colecaoSalva?.mangas ?? []).map(({ titulo }) => chaveDoTitulo(titulo)));
+    return new Set((colecaoSalva?.mangas ?? []).map(({ titulo }) => chaveDoTitulo(tituloParaBuscarCapa(titulo))));
   }
 
   /** Põe no cartão "Quero ler" ou "Na sua coleção". @param {ReturnType<typeof criarCartao>} cartao @param {Set<string>} titulos */
@@ -1224,8 +1231,11 @@ function configurarDescobrir() {
     if (!podeGerenciarColecao()) return;
     interromper();
     controle = new AbortController();
-    // A reserva vale só enquanto a MangaBaka não volta, e nenhuma lista fica velha numa página esquecida aberta.
-    for (const [nome, { fonte, desde }] of listas) if (fonte !== "MangaBaka" || Date.now() - desde > umDia) listas.delete(nome);
+    // A reserva vale só enquanto a MangaBaka não volta, a lista que parou no meio recomeça na fonte que responder, e nenhuma
+    // fica velha numa página esquecida aberta.
+    for (const [nome, { fonte, falhou, desde }] of listas) {
+      if (fonte !== "MangaBaka" || falhou || Date.now() - desde > umDia) listas.delete(nome);
+    }
     atualizarMarcas();
     dialogo.showModal();
     abrirAba(aba);
