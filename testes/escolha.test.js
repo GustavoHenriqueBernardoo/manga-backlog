@@ -319,6 +319,24 @@ test("o texto que veio da planilha não se confunde com a nota, e quem substitui
   assert.equal(app.avisoRemover.textContent, "Remover “Ensaio a” da coleção? O progresso, a nota e as anotações desta obra também serão removidos.");
 });
 
+test("DEF-22: quem restaura um backup por cima de uma coleção sabe que as notas e as anotações dela saem", async () => {
+  /** @param {string | null} salva coleção que já está no navegador @returns {Promise<string>} aviso depois de escolher o arquivo */
+  const escolher = async (salva) => {
+    /** @type {Map<string, any>} */
+    const elementos = new Map();
+    const no = (/** @type {string} */ seletor) => elementos.get(seletor) ?? elementos.set(seletor, new Elemento()).get(seletor);
+    const app = carregarApp({ document: { querySelector: no }, localStorage: { getItem: () => salva }, chaveColecao: "colecao", podeSalvar: true, formatoBackup: "manga-backlog:backup" });
+    app.configurarBackup();
+    const texto = JSON.stringify({ formato: "manga-backlog:backup", versao: 1, colecao: { versao: 2, arquivo: "", mangas: [obra("a")] } });
+    Object.assign(no("#arquivo-backup"), { files: [{ name: "antigo.json", text: async () => texto }] });
+    no("#dialog-backup").open = true;
+    await no("#arquivo-backup").acoes.change();
+    return no("#estado-backup").textContent;
+  };
+  assert.equal(await escolher("{}"), "antigo.json · 1 mangá. Ao confirmar, a coleção salva será substituída, incluindo situações de leitura, progresso, notas e anotações. Baixe um backup antes se quiser mantê-la.");
+  assert.equal(await escolher(null), "antigo.json · 1 mangá. Confirme para salvar esta coleção neste navegador.", "Sem coleção salva, nada se perde.");
+});
+
 test("a faixa fica entre as leituras e o catálogo, e a ordem, na linha da contagem", () => {
   const lugares = ['id="continuar-lendo"', 'id="ler-agora"', 'id="titulo-previa"', 'id="filtros-extras"', 'id="resultado-catalogo"', 'id="ordenar-por"', 'id="titulos"'].map((trecho) => pagina.indexOf(trecho));
   assert.ok(lugares.every((lugar, indice) => lugar > (lugares[indice - 1] ?? 0)), String(lugares));

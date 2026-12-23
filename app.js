@@ -384,7 +384,7 @@ function configurarBackup() {
       const quantidade = colecao.mangas.length;
       estado.textContent = `${selecionado.name} · ${quantidade} ${quantidade === 1 ? "mangá" : "mangás"}. `
         + (anterior === null ? "Confirme para salvar esta coleção neste navegador."
-          : "Ao confirmar, a coleção salva será substituída, incluindo situações de leitura e progresso. Baixe um backup antes se quiser mantê-la.");
+          : "Ao confirmar, a coleção salva será substituída, incluindo situações de leitura, progresso, notas e anotações. Baixe um backup antes se quiser mantê-la.");
       confirmar.textContent = anterior === null ? "Restaurar backup" : "Confirmar substituição";
       confirmar.disabled = false;
     } catch (problema) {
