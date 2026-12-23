@@ -12,7 +12,7 @@ O salvamento fica como está, por decisão de Gustavo: a coleção no navegador 
 
 ### Etapas do plano de melhorias
 
-Avaliado em 23/12, com 7 etapas, todas feitas: 1, atualizar a leitura; 2, arrumar os botões; 3, edição única; 4, nota, anotações, ordenação e "O que ler agora"; 5, Descobrir, parte 1; 6, Descobrir, parte 2; e 7, ficha. Próximo passo, se Gustavo autorizar: a revisão conjunta do Juiz e, depois dela, levar a `develop` à `main`.
+Avaliado em 23/12, com 7 etapas, todas feitas: 1, atualizar a leitura; 2, arrumar os botões; 3, edição única; 4, nota, anotações, ordenação e "O que ler agora"; 5, Descobrir, parte 1; 6, Descobrir, parte 2; e 7, ficha. A revisão conjunta do Juiz aprovou a versão `4d63167`. Próximo passo, por decisão de Gustavo: corrigir antes o DEF-25, como recomendado, ou já levar a `develop` à `main`.
 
 ### O que melhorar no que já existe
 
@@ -24,6 +24,9 @@ Capas e cadastro:
 - O aviso de que a obra foi adicionada aparece no catálogo; no celular, fica fora da vista de quem está no alto da página. Já era assim.
 - Em Editar, "1.150" capítulos é lido como mil cento e cinquenta, e, com o celular deitado, o motivo de um erro aparece junto do campo. O cadastro ainda não faz nenhum dos dois. No tempo, "1.150" continua sendo 1,15 h; só importaria para obras acima de mil horas.
 
+- **DEF-25 (P3), em "Para você":** depois de uma busca que falhou, quem troca as obras escolhidas e toca em "Tentar de novo", e não em "Buscar sugestões", repete a escolha antiga: o título de uma obra já tirada pode ir para a MangaBaka, e a acrescentada fica de fora. Isso contraria o texto da tela, que promete enviar só as obras mostradas. Correção pequena: trocar a escolha descarta a busca que falhou, e o envio usa exatamente o que está na tela, porque outra aba também pode mudar a proposta. Recomendação: corrigir antes da `main`.
+- **DEF-23 (P3), corrigido em parte:** uma obra salva com dois nomes, como "Attack on Titan (Shingeki no Kyojin)", ainda oferece "Quero ler" e pode ser sugerida em "Para você". Só "My Hero Academia (Boku no Hero Academia)" e "Sakura Cardcaptor" são reconhecidas, por exceção em `tituloParaBuscarCapa`. Correção: comparar também o nome antes dos parênteses e o de dentro deles.
+- Sugestões do Juiz: um limite de páginas ao completar as sugestões; apagar o aviso de uma tradução antiga quando o resumo é trocado; e avisar quem toca em "Buscar sugestões" durante uma busca, porque hoje o toque é ignorado.
 - Em Descobrir, um título da coleção que reúne duas séries, como "Tokyo Ghoul + :re", não é reconhecido, e a obra oferece "Quero ler". Uma obra incluída em outra aba só aparece marcada depois de recarregar.
 - Em "Para você", um título que reúne duas séries também não é reconhecido como base; a tela diz qual, e as outras seguem. Sugestão: dizer, no cartão, quando a obra é do mesmo autor de uma das escolhidas, dado que a MangaBaka já manda.
 - A obra que a MangaBaka não liga a um código da Kitsu não aparece na busca nem em Descobrir. Não houve nenhuma nas 251 obras da medição.
@@ -56,7 +59,7 @@ Aparelho real, Safari, Firefox, leitor de tela, letra ampliada fora da janela Ed
 
 ### Outras pendências
 
-- **Juiz:** o último parecer vale para `990c27e`. Sem revisão, para a passada conjunta antes da `main`: as correções do DEF-23 e do DEF-24 (`df27284`) e as Etapas 6 e 7. Nenhum P3 em aberto.
+- **Juiz:** o último parecer, APROVADO, vale para `4d63167`; depois dele, só este registro mudou. P3 em aberto: DEF-23, em parte, e DEF-25. As correções do DEF-16 ao DEF-22, feitas depois dos pareceres das Etapas 2 a 4, não tiveram parecer próprio, como registrado em cada etapa.
 - **Publicação:** as Etapas 1 a 7 estão só na `develop`; o endereço publicado continua na versão anterior. Levar à `main` depende de Gustavo.
 - Confirmar duas regras em uso que o Juiz deixou para Gustavo: com leitura por volume iniciada, um número da coleção menor que o da edição americana fica "a revisar", em vez de virar o total japonês; e o total de livros 2 em 1 cresce sem perguntar também em obra completa, porque essa edição pode ainda estar saindo. Recomendação: manter as duas.
 - No próximo trabalho que afetar a coleção, verificar abertura, restauração e recuperação de falhas com dados fictícios em perfil separado.
@@ -102,7 +105,7 @@ Aparelho real, Safari, Firefox, leitor de tela, letra ampliada fora da janela Ed
   - **Busca do cadastro:** as duas fontes são consultadas ao mesmo tempo, e a parte dos nomes brasileiros tem 6 s ao todo; depois disso, vale só a da Kitsu, e a tela diz. Aqui não há filtro de tipo, para manhwa e romance continuarem sendo achados. Se a MangaBaka trouxe obra parecida com o que foi digitado, as distantes da Kitsu saem; se não, ficam todas. "Escolher capa" e a conferência continuam só com a Kitsu.
   - **Nome do Brasil:** em Descobrir, só aparece o marcado como oficial, porque os outros incluem traduções nunca usadas aqui, como "20th Século Meninos". Na busca, vale qualquer nome em português que contenha o que foi digitado.
   - **Conteúdo adulto:** ficam de fora só as obras que a MangaBaka marca como pornográficas. Tirar também as "erotica" excluiria Berserk e Vagabond.
-  - **"Na sua coleção":** compara todos os nomes conhecidos da obra, sem pontuação, e usa `tituloParaBuscarCapa` nos títulos da coleção que juntam dois nomes; nas 156 obras das listas, nenhum nome coincide com o de outra.
+  - **"Na sua coleção":** compara todos os nomes conhecidos da obra, sem pontuação, e passa os títulos da coleção por `tituloParaBuscarCapa`, que só conhece duas exceções e não separa dois nomes em geral (DEF-23); nas 156 obras das listas, nenhum nome coincide com o de outra.
   - **Clique duplo:** o cadastro ignora cliques no primeiro meio segundo, porque "Salvar mangá" pode surgir embaixo de "Quero ler", e "Quero ler" ignora o segundo clique de quem acabou de salvar.
   - **Lançamentos no Brasil:** só links, porque os direitos dos sites são reservados.
   - **Novidades:** aprovada por Gustavo em 23/12 no lugar de "Em alta": os mais populares que começaram a sair do ano passado para cá, na mesma busca estável e com a Kitsu de reserva. "Em alta" foi descartada depois de medida: em `/v2/series/discover/rising`, 18 das 20 obras eram manhwas, sem filtro de tipo; e `trending_7d` e `trending_30d`, na busca estável, medem a variação relativa de posição e trazem quase só obras obscuras, sem código da Kitsu.
@@ -125,6 +128,9 @@ Aparelho real, Safari, Firefox, leitor de tela, letra ampliada fora da janela Ed
 
 ## Validações
 
+- Revisão conjunta antes da `main` (23/12, Claude Code), de `990c27e` a `4d63167`: as correções do DEF-23 e do DEF-24 e as Etapas 6 e 7. `node --test` EXECUTADA E APROVADA em `4d63167`, com 1.041 aprovados e nenhuma falha. Juiz (`4d63167`), uma passada autorizada por Gustavo: APROVADO, sem P0 a P2 e sem teste enfraquecido; tecnicamente, a `develop` pode ir à `main`. CA-48 a CA-58 atendidos, com duas ressalvas: o DEF-25 no CA-49 e o DEF-23 no CA-51. DEF-24 corrigido. A versão da `main` aceita e preserva o campo `ficha`, por leitura do código.
+  Achados, os dois P3, reproduzidos depois do parecer numa cópia temporária de `4d63167`: DEF-25, novo, vindo da Etapa 6, em que "Tentar de novo" usa a escolha antiga em "Para você"; e DEF-23, corrigido só em parte. Ficaram nas pendências, pela regra dos P3; nada foi corrigido depois do parecer. O Juiz recomenda corrigir o DEF-25 antes de publicar e dispensa nova passada se a mudança ficar só na troca da escolha e no envio.
+  Limites: os ensaios de tela e os defeitos plantados das Etapas 6 e 7 não foram repetidos, e o Juiz os tratou como declarações; tradução real no Chrome, aparelho real, Safari, Firefox, leitor de tela e endereço publicado NÃO EXECUTADOS; coleção pessoal não aberta.
 - Etapa 7 das melhorias, ficha (23/12, Claude Code, a partir de `8e316a6`), EXECUTADA E APROVADA com coleção fictícia, noutra porta, com o armazenamento vazio no início e apagado no fim. Critérios: CA-54, autor, arte e revista; CA-55, nada sai antes da autorização, e nenhum pedido repetido; CA-56, resumo em português primeiro, com crédito; CA-57, tradução no aparelho, e falha que mantém o inglês; CA-58, só a ficha muda, com backup, título e "Desfazer".
   `node --test` com 1.041 aprovados, 80 novos, a maioria em `testes/ficha.test.js`; 34 defeitos plantados, todos detectados. Nas fontes reais, 56 obras públicas: autor e revista em todas, resumo em português em 39 e em inglês em 17, com 5 pedidos. A versão publicada e a anterior abrem e regravam a coleção com ficha sem diferença.
   Na tela, em 1280×800, 390×844 e 320×700, com as fontes reais: autorização, ficha, "Ler mais", "+1" com o resumo aberto, título corrigido e desfeito, e a tradução pelo teclado, simulada. Sem erro no console. No caminho, corrigido com teste: o "+1" encurtava um resumo aberto.
@@ -177,3 +183,4 @@ Aparelho real, Safari, Firefox, leitor de tela, letra ampliada fora da janela Ed
 - 2026-12-23 — Etapa 5 das melhorias: janela "Descobrir", com mangás populares, bem avaliados e links de lançamentos no Brasil, busca do cadastro por nomes brasileiros e MangaBaka como fonte nova, com a Kitsu de reserva (`990c27e`); parecer APROVADO; DEF-23 e DEF-24 corrigidos depois dele, sem novo parecer; etapa fechada.
 - 2026-12-23 — Etapa 6 das melhorias: em "Descobrir", a aba "Novidades", no lugar de "Em alta", e "Para você", com sugestões a partir de até 5 obras da coleção; sem parecer do Juiz, que fica para a revisão conjunta; etapa fechada.
 - 2026-12-23 — Etapa 7 das melhorias: autor, arte, revista e resumo nos detalhes, vindos da Wikipédia junto com a conferência, e "Traduzir resumo" com o tradutor do navegador; sem parecer do Juiz, que fica para a revisão conjunta; etapa fechada. Com ela, o plano de 7 etapas termina.
+- 2026-12-23 — Revisão conjunta do Juiz, de `990c27e` a `4d63167`: parecer APROVADO; DEF-25 (P3) e o resto do DEF-23 (P3) registrados nas pendências.
