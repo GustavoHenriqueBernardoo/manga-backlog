@@ -690,8 +690,9 @@ async function abrirSugestoes(colecao, responder = () => ({ obras: sugeridas("No
   /** @type {any[]} */
   const enviados = [];
   const janela = abrirJanela((_lista, numero) => paginaFicticia(numero), colecao, {
-    codigoNaMangaBaka: async (/** @type {string} */ titulo) => { enviados.push(titulo); return codigo(titulo); },
-    listarSugestoes: async (/** @type {number[]} */ codigos, /** @type {number} */ numero) => { enviados.push([[...codigos], numero]); return responder(numero, codigos); },
+    // Como no navegador, um pedido já interrompido não chega a sair.
+    codigoNaMangaBaka: async (/** @type {string} */ titulo, /** @type {AbortSignal} */ sinal) => { sinal.throwIfAborted(); enviados.push(titulo); return codigo(titulo); },
+    listarSugestoes: async (/** @type {number[]} */ codigos, /** @type {number} */ numero, /** @type {AbortSignal} */ sinal) => { sinal.throwIfAborted(); enviados.push([[...codigos], numero]); return responder(numero, codigos); },
   });
   await janela.abrir();
   await janela.trocar("sugestoes");
@@ -911,6 +912,92 @@ test("CA-52: um segundo toque durante a busca não envia de novo, e fechar inter
   assert.deepEqual([janela.titulos(), janela.estado()], [[], ""], "A resposta atrasada não aparece.");
   await janela.buscar();
   assert.equal(respostas.length, 2, "Dá para buscar de novo.");
+});
+
+test("DEF-25: só sai o que está na tela, também depois de uma falha ou com a busca em curso", async (t) => {
+  const colecao = () => [salva("Uma", { nota: 9 }), salva("Tirada", { nota: 8 }), salva("Posta")];
+  for (const [caso, trocar, esperadas] of /** @type {[string, (janela: Dados) => void, string[]][]} */ ([
+    ["tirar", (janela) => janela.tirar("Tirada"), ["Uma"]],
+    ["acrescentar", (janela) => janela.acrescentar("Posta"), ["Uma", "Tirada", "Posta"]],
+    ["tirar todas", (janela) => { janela.tirar("Tirada"); janela.tirar("Uma"); }, []],
+  ])) {
+    await t.test(`falha e ${caso}: "Tentar de novo" some, e a busca é a da escolha nova`, async () => {
+      let cair = true;
+      const janela = await abrirSugestoes(colecao(), undefined, () => { if (cair) throw new Error("sem rede"); return janela.enviados.length; });
+      await janela.buscar();
+      assert.deepEqual([janela.mais.hidden, janela.mais.textContent], [false, "Tentar de novo"]);
+      trocar(janela);
+      assert.deepEqual([janela.bases(), janela.mais.hidden, janela.estado(), janela.resultado()], [esperadas, true, "", ""]);
+      cair = false;
+      janela.enviados.length = 0;
+      await janela.buscar();
+      assert.deepEqual(janela.enviados.filter((enviado) => typeof enviado === "string"), esperadas);
+    });
+  }
+  await t.test("obra tirada durante a busca: o título dela não sai, e dá para buscar na hora", async () => {
+    /** @type {Function[]} */
+    const respostas = [];
+    const janela = await abrirSugestoes(colecao(), undefined, () => new Promise((resolver) => { respostas.push(resolver); }));
+    await janela.buscar();
+    assert.deepEqual([janela.enviados, janela.estado()], [["Uma"], "Buscando obras…"]);
+    janela.tirar("Tirada");
+    assert.deepEqual([janela.estado(), janela.mais.hidden], ["", true]);
+    respostas[0](1);
+    await respirar();
+    assert.deepEqual([janela.enviados, janela.titulos(), janela.estado(), janela.mais.hidden], [["Uma"], [], "", true], "A busca antiga para, sem falha na tela.");
+    await janela.buscar();
+    assert.deepEqual([janela.enviados, janela.titulos(), janela.resultado()], [["Uma", [[1], 1]], ["Nova"], "Parecidos com Uma."]);
+  });
+  await t.test("a troca não interrompe as outras listas", async () => {
+    /** @type {Function[]} */
+    const respostas = [];
+    const janela = abrirJanela((_lista, numero) => new Promise((resolver) => { respostas.push(() => resolver(paginaFicticia(numero))); }), colecao(), { codigoNaMangaBaka: () => new Promise(() => {}) });
+    await janela.abrir();
+    await janela.trocar("sugestoes");
+    await janela.buscar();
+    janela.tirar("Tirada");
+    assert.equal(janela.sinais[0].aborted, false);
+    respostas[0]();
+    await respirar();
+    await janela.trocar("populares");
+    assert.deepEqual([janela.titulos().length, janela.estado(), janela.pedidos.length], [2, "2 obras", 1]);
+  });
+  await t.test("com sugestões na tela, elas ficam, e Ver mais segue com a base escrita ali", async () => {
+    let cair = false;
+    const janela = await abrirSugestoes(colecao(), (numero) => { if (cair) throw new Error("caiu"); return { obras: sugeridas(...Array.from({ length: 10 }, (_, i) => `P${numero}-${i}`)), temMais: true }; });
+    await janela.buscar();
+    janela.tirar("Tirada");
+    assert.deepEqual([janela.titulos().length, janela.resultado(), janela.mais.hidden], [10, "Parecidos com Uma e Tirada.", false]);
+    cair = true;
+    await janela.pedirMais();
+    janela.enviados.length = 0;
+    cair = false;
+    janela.acrescentar("Posta");
+    await janela.pedirMais();
+    assert.deepEqual([janela.enviados, janela.titulos().length], [[[[3, 6], 2]], 20], "Só os códigos, sem nenhum título.");
+  });
+  await t.test("a coleção mudou por trás: sai o que a tela mostrava, e nunca a proposta nova", async () => {
+    let cair = true;
+    const janela = await abrirSugestoes(colecao(), undefined, () => { if (cair) throw new Error("sem rede"); return janela.enviados.length; });
+    // Uma conferência em segundo plano relê a coleção, com notas dadas em outra aba.
+    janela.app.colecaoSalva = { mangas: janela.app.colecaoSalva.mangas.map((/** @type {Dados} */ obra) => ({ ...obra, nota: obra.titulo === "Posta" ? 10 : obra.titulo === "Uma" ? 9 : 2 })) };
+    assert.deepEqual(janela.bases(), ["Uma", "Tirada"]);
+    await janela.buscar();
+    assert.deepEqual(janela.enviados, ["Uma"]);
+    await janela.trocar("populares");
+    await janela.trocar("sugestoes");
+    assert.deepEqual([janela.bases(), janela.mais.hidden, janela.estado()], [["Posta", "Uma"], true, ""], "A tela mudou, e a tentativa antiga não vale mais.");
+    cair = false;
+    janela.enviados.length = 0;
+    await janela.buscar();
+    assert.deepEqual(janela.enviados.slice(0, 2), ["Posta", "Uma"]);
+  });
+  await t.test("acrescentar parte das obras mostradas, sem passar de cinco", async () => {
+    const janela = await abrirSugestoes([...["A1", "A2", "A3", "A4"].map((titulo) => salva(titulo, { nota: 9 })), salva("B"), salva("C")]);
+    janela.app.colecaoSalva = { mangas: janela.app.colecaoSalva.mangas.map((/** @type {Dados} */ obra) => (obra.titulo === "C" ? { ...obra, nota: 10 } : obra)) };
+    janela.acrescentar("B");
+    assert.deepEqual(janela.bases(), ["A1", "A2", "A3", "A4", "B"]);
+  });
 });
 
 // ---------- Cadastro a partir da janela

@@ -1193,14 +1193,16 @@ function configurarDescobrir() {
   const resultado = document.querySelector("#resultado-sugestoes");
   const umDia = 24 * 60 * 60 * 1000;
   /**
-   * Só a de "Para você" tem `base`, os títulos que a formaram.
-   * @type {Map<string, {cartoes: Record<string, any>[], pagina: number, fonte: string, temMais: boolean, carregando: boolean, falhou: boolean, desde: number, base?: string[]}>}
+   * Só a de "Para você" tem `base`, os títulos que a formaram. `parada` interrompe só aquela lista.
+   * @type {Map<string, {cartoes: Record<string, any>[], pagina: number, fonte: string, temMais: boolean, carregando: boolean, falhou: boolean, desde: number, parada: AbortController, base?: string[]}>}
    */
   const listas = new Map();
   /** Códigos já achados na MangaBaka, por título, para não perguntar de novo; nulo é obra que ela não conhece. @type {Map<string, number | null>} */
   const codigos = new Map();
   /** Obras que a pessoa escolheu como base; nulo enquanto vale a proposta do app. @type {string[] | null} */
   let idsEscolhidos = null;
+  /** Obras que estão na tela como base. Só elas são enviadas, mesmo que a coleção mude por trás. @type {Record<string, any>[]} */
+  let mostradas = [];
   const enumerar = (/** @type {string[]} */ nomes) => new Intl.ListFormat("pt-BR").format(nomes);
   let aba = "populares";
   let controle = new AbortController();
@@ -1220,7 +1222,7 @@ function configurarDescobrir() {
 
   /** Começa a lista do zero. @param {string} nome @param {string[]} [base] títulos, só em "Para você" */
   function iniciarLista(nome, base) {
-    listas.set(nome, { cartoes: [], pagina: 0, fonte: "", temMais: true, carregando: false, falhou: false, desde: Date.now(), base });
+    listas.set(nome, { cartoes: [], pagina: 0, fonte: "", temMais: true, carregando: false, falhou: false, desde: Date.now(), parada: new AbortController(), base });
     carregar(nome);
   }
 
@@ -1228,7 +1230,7 @@ function configurarDescobrir() {
   async function carregar(nome) {
     const lista = listas.get(nome);
     if (lista.carregando) return;
-    const { signal } = controle;
+    const signal = AbortSignal.any([controle.signal, lista.parada.signal]);
     Object.assign(lista, { carregando: true, falhou: false });
     if (nome === aba) mostrarEstado();
     try {
@@ -1283,6 +1285,8 @@ function configurarDescobrir() {
     formulario.hidden = aba !== "sugestoes" || !mangas.length;
     if (formulario.hidden) return;
     const bases = basesEscolhidas();
+    mostradas = bases;
+    descartarBuscaAntiga();
     escolhidas.replaceChildren(...bases.map(({ id, titulo }) => {
       const item = document.createElement("li");
       const botao = criarBotao(titulo, () => trocarBases(bases.filter((base) => base.id !== id)));
@@ -1294,6 +1298,16 @@ function configurarDescobrir() {
     const outras = mangas.filter(({ id }) => !bases.some((base) => base.id === id)).sort((a, b) => ordemAlfabetica.compare(a.titulo, b.titulo));
     acrescentar.replaceChildren(...outras.map(({ id, titulo }) => Object.assign(criarTexto("option", titulo), { value: id })));
     buscar.disabled = !bases.length;
+  }
+
+  /** Uma busca em curso ou que falhou, ainda sem sugestões, não vale para outra escolha: ela enviaria obras que saíram da tela. */
+  function descartarBuscaAntiga() {
+    const lista = listas.get(aba);
+    if (!lista || lista.cartoes.length || !(lista.carregando || lista.falhou)) return;
+    if (lista.base.join("\n") === mostradas.map(({ titulo }) => titulo).join("\n")) return;
+    lista.parada.abort();
+    listas.delete(aba);
+    mostrarEstado();
   }
 
   /** @param {Record<string, any>[]} bases a nova escolha; o foco segue para onde a pessoa continua */
@@ -1410,15 +1424,14 @@ function configurarDescobrir() {
   // Um botão à parte, porque no Windows as setas do teclado já trocam a opção da lista fechada.
   document.querySelector("#confirmar-acrescentar").addEventListener("click", () => {
     const obra = colecaoSalva?.mangas.find(({ id }) => id === acrescentar.value);
-    if (obra) trocarBases([...basesEscolhidas(), obra]);
+    if (obra) trocarBases([...mostradas, obra]);
   });
   formulario.addEventListener("submit", (evento) => {
     evento.preventDefault();
-    const bases = basesEscolhidas();
     // Um segundo toque durante a busca gastaria à toa o limite de uso da MangaBaka.
-    if (!bases.length || listas.get(aba)?.carregando) return;
+    if (!mostradas.length || listas.get(aba)?.carregando) return;
     grade.replaceChildren();
-    iniciarLista(aba, bases.map(({ titulo }) => titulo));
+    iniciarLista(aba, mostradas.map(({ titulo }) => titulo));
   });
   document.querySelector("#fechar-descobrir").addEventListener("click", () => dialogo.close());
   dialogo.addEventListener("close", () => {
