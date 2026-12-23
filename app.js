@@ -34,6 +34,8 @@ const voltar = document.querySelector("#voltar-colecao");
 const editorInicio = document.querySelector("#editor-inicio");
 const editorProgresso = document.querySelector("#editor-progresso");
 const botaoAdicionarManga = document.querySelector("#adicionar-manga");
+const abrirManutencao = document.querySelector("#abrir-manutencao");
+const menuManutencao = document.querySelector("#menu-manutencao");
 const dialogoAdicionar = document.querySelector("#dialog-adicionar");
 const formularioAdicionar = document.querySelector("#form-adicionar");
 const erroAdicionar = document.querySelector("#erro-adicionar");
@@ -73,6 +75,7 @@ let catalogoEditavel = false;
 let obraAberta = null;
 let origemDetalhes = null;
 let abertosPelaLeitura = false;
+let abertosEmJanela = false;
 let abertosEm = 0;
 let ultimoToque = 0;
 const capasIndisponiveis = new Map();
@@ -91,7 +94,7 @@ detalhesCelular.addEventListener("cancel", (evento) => {
 
 for (const situacao of situacoesLeitura) {
   filtroLeitura.add(new Option(rotuloDaSituacao(situacao), situacao));
-  const padrao = situacao === "Sem classificação";
+  const padrao = situacao === "Próximos";
   formularioAdicionar.elements.situacao.add(new Option(rotuloDaSituacao(situacao), situacao, padrao, padrao));
 }
 buscaTitulo.addEventListener("input", atualizarCatalogo);
@@ -125,6 +128,13 @@ voltar.addEventListener("click", () => {
   erro.hidden = true;
   mostrarColecaoSalva();
 });
+// Fechar o menu antes da ação devolve o foco ao botão dele, e é para lá que cada janela volta ao fechar.
+// "Preencher capas" não o fecha, porque o andamento aparece ali mesmo.
+menuManutencao.addEventListener("click", (evento) => {
+  if (evento.target.closest("button:not(#preencher-capas)")) menuManutencao.hidePopover();
+}, true);
+document.querySelector("#importar-planilha").addEventListener("click", () => arquivo.click());
+abrirManutencao.hidden = document.querySelector("#dica-backup").hidden = !podeSalvar;
 avisoEndereco.hidden = podeSalvar;
 if (podeSalvar) carregarColecaoSalva();
 atualizarBotaoAdicionar();
@@ -295,7 +305,6 @@ function configurarBackup() {
     seletor.value = "";
   }
 
-  abrir.hidden = !podeSalvar;
   abrir.addEventListener("click", () => {
     limparSelecao();
     try {
@@ -423,7 +432,9 @@ function limparPrevia() {
 }
 
 function mostrarColecaoSalva(preservarFiltros = false) {
+  // Com uma coleção salva, a importação fica no menu Manutenção.
   painelImportacao.open = false;
+  painelImportacao.hidden = true;
   mostrarCatalogo(colecaoSalva.mangas, "Coleção salva", colecaoSalva.versao === 2, preservarFiltros);
   mensagem.textContent = colecaoSalva.arquivo
     ? `Coleção salva neste navegador · ${colecaoSalva.arquivo}`
@@ -436,6 +447,14 @@ function podeGerenciarColecao() {
 
 function atualizarBotaoAdicionar() {
   botaoAdicionarManga.hidden = !podeGerenciarColecao();
+}
+
+/** Põe no botão do menu a soma das pendências mostradas dentro dele. */
+function atualizarManutencao() {
+  const pendencias = [...menuManutencao.querySelectorAll("[data-pendencias]:not([hidden])")]
+    .reduce((soma, item) => soma + Number(item.dataset.pendencias), 0);
+  abrirManutencao.textContent = "Manutenção" + (pendencias ? ` (${pendencias})` : "");
+  abrirManutencao.ariaDescription = pendencias ? `${pendencias} ${pendencias === 1 ? "pendência" : "pendências"}` : null;
 }
 
 function adicionarManga(evento) {
@@ -500,7 +519,9 @@ function configurarCadastroAssistido() {
   const divergencias = document.querySelector("#divergencias-manga");
   const baseTempo = document.querySelector("#base-tempo-manga");
   const avisoDados = document.querySelector("#aviso-dados-manga");
-  const revisaoCapa = document.querySelector("#revisao-capa-cadastro");
+  const secaoCapas = document.querySelector("#capas-cadastro");
+  const faixaCapas = document.querySelector("#opcoes-capa-cadastro");
+  const estadoCapas = document.querySelector("#estado-capas-cadastro");
   const botaoCapa = document.querySelector("#buscar-capa-cadastro");
   const manual = document.querySelector("#preencher-manualmente");
   const editados = new Set();
@@ -510,7 +531,10 @@ function configurarCadastroAssistido() {
   let pedido;
   let versaoBusca = 0;
   let obraEscolhida = null;
-  let capaConfirmada = null;
+  /** @type {Record<string, any>[]} */
+  let capasOferecidas = [];
+  let capaEscolhida = null;
+  let orientacaoDasCapas = "";
 
   function abrirBuscaCapa() {
     const titulo = campos.titulo.value.trim();
@@ -520,14 +544,63 @@ function configurarCadastroAssistido() {
       return;
     }
     seletorDeCapa.rascunho(titulo, (capa) => {
-      capaConfirmada = capa;
-      revisaoCapa.replaceChildren(criarMiniatura(capa.imagem, "Capa selecionada"),
-        criarTexto("p", rotuloDaEdicao(capa)));
-      revisaoCapa.hidden = false;
-      botaoCapa.textContent = "Trocar capa escolhida";
+      capaEscolhida = capa;
+      mostrarCapas([capa, ...capasOferecidas]);
     });
   }
   botaoCapa.addEventListener("click", abrirBuscaCapa);
+
+  /** Marca uma capa da faixa. @param {Record<string, any> | null} capa nula para ficar sem capa */
+  function escolherCapa(capa) {
+    capaEscolhida = capa;
+    for (const { firstElementChild: botao } of faixaCapas.children) {
+      botao.setAttribute("aria-pressed", String(botao.dataset.imagem === capa?.imagem));
+    }
+    estadoCapas.textContent = capa
+      ? `Escolhida: ${rotuloDaEdicao({ ...capa, isbn: undefined })}. Selecione de novo para tirar.` : orientacaoDasCapas;
+  }
+
+  /** Refaz a faixa de capas, sem repetir imagem e mantendo a escolhida. @param {Record<string, any>[]} capas em ordem */
+  function mostrarCapas(capas) {
+    capasOferecidas = capas.filter((capa, indice) => capas.findIndex(({ imagem }) => imagem === capa.imagem) === indice);
+    faixaCapas.replaceChildren(...capasOferecidas.map(criarOpcaoDeCapa));
+    faixaCapas.hidden = !capasOferecidas.length;
+    secaoCapas.hidden = false;
+    botaoCapa.textContent = "Buscar outra capa";
+    escolherCapa(capaEscolhida);
+  }
+
+  /** @param {Record<string, any>} capa @returns {HTMLLIElement} */
+  function criarOpcaoDeCapa(capa) {
+    const item = document.createElement("li");
+    const botao = criarBotao("", () => escolherCapa(capaEscolhida?.imagem === capa.imagem ? null : capa));
+    botao.dataset.imagem = capa.imagem;
+    botao.title = descreverCapa(capa);
+    const miniatura = criarMiniatura(capa.imagem);
+    miniatura.querySelector("img").addEventListener("error", () => {
+      item.remove();
+      if (capaEscolhida?.imagem === capa.imagem) escolherCapa(null);
+      if (faixaCapas.children.length) return;
+      faixaCapas.hidden = true;
+      estadoCapas.textContent = "As capas encontradas não abriram. Você pode escolher uma depois, em Manutenção.";
+    }, { once: true });
+    botao.append(miniatura, criarTexto("span", rotuloDaEdicao({ ...capa, editora: undefined, isbn: undefined })));
+    item.append(botao);
+    return item;
+  }
+
+  /** @param {Record<string, any>} obra escolhida na lista do Kitsu */
+  async function buscarCapas(obra) {
+    const controle = new AbortController();
+    const versao = versaoBusca;
+    pedido = controle;
+    secaoCapas.hidden = faixaCapas.hidden = false;
+    estadoCapas.textContent = "Buscando capas…";
+    const resposta = await buscarCapasDaObra(obra, controle.signal);
+    if (versao !== versaoBusca || !dialogoAdicionar.open) return;
+    orientacaoDasCapas = orientarEscolhaDeCapa(resposta);
+    mostrarCapas(capaEscolhida ? [capaEscolhida, ...resposta.capas] : resposta.capas);
+  }
 
   function cancelarBusca() {
     clearTimeout(agendamento);
@@ -554,10 +627,12 @@ function configurarCadastroAssistido() {
     for (const nome of sugeridos) campos[nome].value = "";
     sugeridos.clear();
     obraEscolhida = null;
-    capaConfirmada = null;
+    capasOferecidas = [];
+    capaEscolhida = null;
+    orientacaoDasCapas = "";
+    faixaCapas.replaceChildren();
+    secaoCapas.hidden = true;
     botaoCapa.textContent = "Buscar capa do volume 1";
-    revisaoCapa.replaceChildren();
-    revisaoCapa.hidden = true;
     origem.hidden = true;
     divergencias.replaceChildren();
     divergencias.hidden = true;
@@ -620,8 +695,9 @@ function configurarCadastroAssistido() {
     origem.textContent = mensagens.join(" ");
     origem.hidden = false;
     lista.hidden = true;
-    estado.textContent = `Obra selecionada: ${obra.title}. Confira os dados e busque a capa do volume 1.`;
-    campos.generos.focus();
+    estado.textContent = `Obra selecionada: ${obra.title}. Escolha a capa e confira os dados.`;
+    buscarCapas(obra);
+    secaoCapas.focus();
   }
 
   function sugerirComConferencia(campo, rotulo, remoto, anteriores) {
@@ -725,8 +801,43 @@ function configurarCadastroAssistido() {
       avisarDadosAusentes();
     },
     fonte: () => obraEscolhida?.consulta,
-    capa: () => capaConfirmada,
+    capa: () => capaEscolhida,
   };
+}
+
+/**
+ * Capas para oferecer no cadastro: as edições do Open Library, com o volume 1 primeiro, e por último a da série, do Kitsu.
+ * O título principal do Kitsu costuma ser o japonês; se ele não trouxer o volume 1, vale também o título em inglês.
+ * @param {{title: string, tituloIngles?: string, capa?: string}} obra @param {AbortSignal} sinal
+ * @returns {Promise<{capas: Record<string, any>[], semResposta: boolean}>}
+ */
+async function buscarCapasDaObra(obra, sinal) {
+  /** @type {Record<string, any>[]} */
+  const edicoes = [];
+  let semResposta = false;
+  for (const titulo of [obra.title, obra.tituloIngles]) {
+    if (!titulo || semResposta || edicoes.some((capa) => capa.volume === 1)) break;
+    try {
+      edicoes.push(...await buscarEdicoesDeCapa(tituloParaBuscarCapa(titulo), sinal));
+    } catch {
+      semResposta = true;
+    }
+  }
+  edicoes.sort((a, b) => a.prioridade - b.prioridade);
+  if (obra.capa) edicoes.push({ titulo: obra.title, imagem: obra.capa });
+  return { capas: edicoes, semResposta };
+}
+
+/** @param {{capas: Record<string, any>[], semResposta: boolean}} resposta @returns {string} texto sob a faixa de capas enquanto nenhuma foi escolhida */
+function orientarEscolhaDeCapa({ capas, semResposta }) {
+  if (capas.some((capa) => capa.volume === 1)) return "O volume 1 vem primeiro.";
+  const motivo = semResposta ? "O Open Library não respondeu." : "Capa do volume 1 não encontrada.";
+  return `${motivo} ${capas.length ? "Veja se há uma que sirva." : "Você pode escolher uma capa depois, em Manutenção."}`;
+}
+
+/** @param {Record<string, any>} capa candidata @returns {string} volume, editora, idioma, ISBN e fonte */
+function descreverCapa(capa) {
+  return rotuloDaEdicao(capa) + (capa.fonte ? " · Open Library" : " · Kitsu");
 }
 
 async function buscarObrasKitsu(termo, sinal) {
@@ -764,6 +875,7 @@ function obraDoKitsu(registro) {
     title: dados.canonicalTitle,
     outrosTitulos: [...Object.values(dados.titles ?? {}), ...abreviados]
       .filter((titulo) => typeof titulo === "string" && titulo.trim()),
+    tituloIngles: [dados.titles?.en, dados.titles?.en_us].find((titulo) => typeof titulo === "string" && titulo.trim()),
     type: dados.subtype,
     inicio: dados.startDate,
     volumes: dados.volumeCount,
@@ -805,7 +917,10 @@ function configurarSeletorDeCapa() {
   const termo = formulario.elements.termo;
   const pendente = formulario.elements.pendente;
   const revisar = document.querySelector("#revisar-capas");
+  const rotuloRevisar = document.querySelector("#revisar-capas span");
   const preencher = document.querySelector("#preencher-capas");
+  const rotuloPreencher = document.querySelector("#preencher-capas span");
+  const explicacaoPreencher = document.querySelector("#preencher-capas small");
   const progressoLote = document.querySelector("#progresso-capas");
   const resultados = document.querySelector("#resultados-capa");
   const estado = document.querySelector("#estado-capa");
@@ -830,10 +945,13 @@ function configurarSeletorDeCapa() {
   function atualizarPendencias() {
     const quantidade = pendencias().length;
     revisar.hidden = !quantidade;
-    revisar.textContent = "Revisar capas pendentes (" + quantidade + ")";
+    revisar.dataset.pendencias = String(quantidade);
+    rotuloRevisar.textContent = `Revisar capas pendentes (${quantidade})`;
     revisar.disabled = !!lote;
     preencher.hidden = !quantidade && !lote;
-    preencher.textContent = lote ? "Parar busca de capas" : "Preencher capas verificadas";
+    rotuloPreencher.textContent = lote ? "Parar busca de capas" : "Preencher capas verificadas";
+    explicacaoPreencher.hidden = !!lote;
+    atualizarManutencao();
   }
 
   function podePreencher(manga) {
@@ -937,7 +1055,7 @@ function configurarSeletorDeCapa() {
   function mostrarResultado(capa) {
     const item = document.createElement("li");
     const descricao = criarTexto("span", capa.titulo);
-    descricao.append(criarTexto("small", rotuloDaEdicao(capa) + (capa.fonte ? " · Open Library" : " · Kitsu")));
+    descricao.append(criarTexto("small", descreverCapa(capa)));
     const miniatura = criarMiniatura(capa.imagem, "Capa candidata");
     const botao = criarBotao("", async () => {
       candidata = capa;
@@ -1103,6 +1221,7 @@ function gravarConferencias(consultadas, contagens, consultadaEm) {
  */
 function configurarConferencia() {
   const abrir = document.querySelector("#conferir-contagens");
+  const rotulo = document.querySelector("#conferir-contagens span");
   const andamento = document.querySelector("#progresso-contagens");
   const dialogo = document.querySelector("#dialog-contagens");
   const dialogoBackup = document.querySelector("#dialog-backup");
@@ -1166,7 +1285,7 @@ function configurarConferencia() {
   function descreverResumo() {
     return ["Conferência concluída.", descreverMarcas(),
       recusadas.size ? `Obras sem resposta das fontes: ${recusadas.size}. Elas voltam à fila quando o app for reaberto.` : "",
-      catalogo.some((manga) => contagensARevisar(manga).length) ? "Abra Conferir volumes e capítulos para ver as obras a revisar." : "",
+      catalogo.some((manga) => contagensARevisar(manga).length) ? "Abra Conferir volumes e capítulos, em Manutenção, para ver as obras a revisar." : "",
     ].filter(Boolean).join(" ");
   }
 
@@ -1273,7 +1392,9 @@ function configurarConferencia() {
     const obras = catalogoEditavel && podeGerenciarColecao() ? catalogo : [];
     const aRevisar = obras.filter((manga) => contagensARevisar(manga).length).length;
     abrir.hidden = !obras.length;
-    abrir.textContent = "Conferir volumes e capítulos" + (aRevisar ? ` (${aRevisar} a revisar)` : "");
+    abrir.dataset.pendencias = String(aRevisar);
+    rotulo.textContent = "Conferir volumes e capítulos" + (aRevisar ? ` (${aRevisar} a revisar)` : "");
+    atualizarManutencao();
     if (comResumo) {
       // Na prévia de uma importação, o resumo da coleção salva não se aplica.
       andamento.hidden = !obras.length;
@@ -1291,7 +1412,7 @@ function configurarConferencia() {
     texto.append(criarTexto("small", contagensARevisar(manga).map(campoDaUnidade).join(" e ").replace("capitulos", "capítulos")));
     const botao = criarBotao("", () => {
       dialogo.close();
-      abrirDetalhes(manga, abrir);
+      abrirDetalhes(manga, abrirManutencao);
       detalhesObra.querySelector(".revisao-contagens h3")?.focus();
     });
     botao.append(texto);
@@ -1305,6 +1426,7 @@ function configurarConferencia() {
       ? "A conferência automática está ligada. O app confere sozinho as obras novas e, a cada 30 dias, as que ainda podem mudar. Só os títulos vão para a Kitsu e a Wikipédia em inglês."
       : "Os títulos da sua coleção irão para a Kitsu e a Wikipédia em inglês; nada mais é enviado. Depois da primeira vez, o app confere sozinho as obras novas e, a cada 30 dias, as que ainda podem mudar.";
     const quantidades = catalogo.some((manga) => manga.conferencia) ? descreverMarcas() : "";
+    estado.setAttribute("aria-busy", String(!!lote));
     estado.textContent = lote ? andamento.textContent : quantidades;
     let faltam = recusadas.size > 0;
     try {
@@ -1367,8 +1489,9 @@ function configurarConferencia() {
     }
     tentativas = 0;
     recusadas.clear();
-    dialogo.close();
+    // A janela continua aberta, com o andamento: na página, ele fica no catálogo, longe do menu.
     conferir();
+    fechar.focus();
   });
   return { atualizar, continuar };
 }
@@ -1847,6 +1970,7 @@ function abrirDetalhes(manga, origem) {
   obraAberta = manga;
   origemDetalhes = origem;
   abertosPelaLeitura = !!origem.closest(".leitura-atual");
+  abertosEmJanela = !origem.closest("#titulos");
   abertosEm = performance.now();
   for (const entrada of titulos.children) {
     entrada.firstElementChild.setAttribute("aria-expanded", String(catalogoEditavel ? entrada.dataset.id === manga.id : entrada.contains(origem)));
@@ -1856,9 +1980,9 @@ function abrirDetalhes(manga, origem) {
   detalhesObra.querySelector("h2").focus({ preventScroll: true });
 }
 
-/** "Continuar lendo" fica longe do painel lateral; por isso abre os detalhes em janela também no computador, sem rolar a página. */
+/** O painel lateral só está à vista no catálogo; de outro lugar, os detalhes abrem em janela também no computador, sem rolar a página. */
 function posicionarDetalhes() {
-  const emJanela = telaCompacta.matches || abertosPelaLeitura;
+  const emJanela = telaCompacta.matches || abertosEmJanela;
   detalhesDesktop.hidden = !obraAberta || emJanela;
   if (!obraAberta) return;
   if (emJanela) {
@@ -1932,11 +2056,10 @@ function renderizarDetalhes() {
   if (manga.fonteCadastro) detalhesObra.append(criarTexto("p", descreverConsultaManga(manga.fonteCadastro), "generos"));
   if (catalogoEditavel) {
     const acoes = criarTexto("div", "", "acoes-dialogo");
-    acoes.append(
-      criarBotao(manga.capa || capaLocal?.arquivo ? "Trocar capa" : "Escolher capa", () => seletorDeCapa.abrir(manga)),
-      criarBotao("Remover mangá", () => pedirRemocao(manga)),
-    );
-    detalhesObra.append(criarEditorInicio(manga), acoes);
+    acoes.append(criarBotao(manga.capa || capaLocal?.arquivo ? "Trocar capa" : "Escolher capa", () => seletorDeCapa.abrir(manga)));
+    const remocao = criarTexto("div", "", "remocao");
+    remocao.append(criarBotao("Remover mangá", () => pedirRemocao(manga)));
+    detalhesObra.append(criarEditorInicio(manga), acoes, remocao);
   }
 }
 

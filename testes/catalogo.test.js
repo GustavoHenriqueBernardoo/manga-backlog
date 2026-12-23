@@ -1,7 +1,7 @@
 // @ts-check
 "use strict";
 
-// Testes das abas, dos filtros, do rodapé das janelas, das cores e das capas do fundo, com obras fictícias.
+// Testes do menu Manutenção, das abas, dos filtros, do rodapé das janelas, das cores e das capas do fundo, com obras fictícias.
 // Execute na pasta do projeto: node --test
 
 const test = require("node:test");
@@ -68,6 +68,102 @@ function criarControle(dados = {}) {
     clicar: () => acoes.forEach((acao) => acao()),
   };
 }
+
+test("o menu Manutenção reúne os cinco botões, e nenhum fica fora dele", () => {
+  const menu = /<div id="menu-manutencao"[^>]* popover>([\s\S]*?)<\/div>/.exec(pagina)?.[1] ?? "";
+  const itens = ["revisar-capas", "preencher-capas", "conferir-contagens", "importar-planilha", "abrir-backup"];
+  assert.deepEqual([...menu.matchAll(/<button id="([^"]+)"/g)].map(([, id]) => id), itens);
+  for (const id of itens) assert.equal(pagina.split(`id="${id}"`).length, 2, id);
+  assert.match(pagina, /<button id="abrir-manutencao" type="button" popovertarget="menu-manutencao"/);
+  assert.ok(menu.includes('id="progresso-capas"'), "O andamento da busca de capas aparece onde ela começa.");
+  assert.equal(valorNoEstilo(".menu", "display"), undefined, "Um display fixo deixaria o menu sempre aberto.");
+});
+
+test("o botão do menu soma as pendências à vista", () => {
+  /** @param {[number, boolean][]} pendencias quantidade de cada item e se ele está escondido */
+  const somar = (...pendencias) => {
+    const itens = pendencias.map(([quantidade, hidden]) => ({ dataset: { pendencias: String(quantidade) }, hidden }));
+    app.abrirManutencao = {};
+    app.menuManutencao = { querySelectorAll: (/** @type {string} */ seletor) => {
+      assert.equal(seletor, "[data-pendencias]:not([hidden])");
+      return itens.filter((item) => !item.hidden);
+    } };
+    app.atualizarManutencao();
+    return [app.abrirManutencao.textContent, app.abrirManutencao.ariaDescription];
+  };
+  assert.deepEqual(somar(), ["Manutenção", null]);
+  assert.deepEqual(somar([0, false], [0, false]), ["Manutenção", null]);
+  assert.deepEqual(somar([1, false], [0, false]), ["Manutenção (1)", "1 pendência"]);
+  assert.deepEqual(somar([2, false], [3, false]), ["Manutenção (5)", "5 pendências"]);
+  assert.deepEqual(somar([2, false], [3, true]), ["Manutenção (2)", "2 pendências"]);
+});
+
+test("escolher um item fecha o menu antes da ação, menos o preenchimento de capas", () => {
+  // Na fase de captura (`true`), o foco volta ao botão do menu antes de a janela abrir, e é para ele que ela o devolve.
+  const acao = /^menuManutencao\.addEventListener\("click"[\s\S]*?^\}, true\);$/m.exec(codigoApp);
+  assert.ok(acao);
+  /** @param {string} id botão que contém o ponto clicado; vazio para a borda do menu */
+  const fecha = (id) => {
+    let fechou = false;
+    /** @type {Function} */
+    let aoClicar = () => {};
+    app.menuManutencao = { hidePopover: () => { fechou = true; }, addEventListener: (/** @type {string} */ _tipo, /** @type {Function} */ ouvinte) => { aoClicar = ouvinte; } };
+    runInContext(acao[0], app);
+    aoClicar({ target: { closest: (/** @type {string} */ seletor) => (id && !(seletor === "button:not(#preencher-capas)" && id === "preencher-capas") ? {} : null) } });
+    return fechou;
+  };
+  assert.deepEqual(["revisar-capas", "abrir-backup", "preencher-capas", ""].map(fecha), [true, true, false, false]);
+});
+
+test("com uma coleção salva, importar fica só no menu, que abre a escolha do arquivo", () => {
+  let escolhas = 0;
+  const painelImportacao = { open: true, hidden: false };
+  Object.assign(app, { painelImportacao, colecaoSalva: { versao: 2, arquivo: "", mangas: [] }, mostrarCatalogo() {}, mensagem: {}, arquivo: { click: () => { escolhas += 1; } } });
+  app.mostrarColecaoSalva();
+  assert.deepEqual(painelImportacao, { open: false, hidden: true });
+  const acao = /^document\.querySelector\("#importar-planilha"\)\.addEventListener\("click".*$/m.exec(codigoApp);
+  assert.ok(acao);
+  const botao = criarControle();
+  app.document = { querySelector: () => botao };
+  runInContext(acao[0], app);
+  botao.clicar();
+  assert.equal(escolhas, 1);
+});
+
+test("obra nova entra em Quero ler: próximos, e a lista continua com todas as situações", () => {
+  const trecho = /^for \(const situacao of situacoesLeitura\) \{[\s\S]*?^\}$/m.exec(codigoApp);
+  assert.ok(trecho);
+  /** @type {any[]} */
+  const opcoes = [];
+  Object.assign(app, {
+    Option: class { constructor(/** @type {any[]} */ ...dados) { this.dados = dados; } }, filtroLeitura: { add() {} },
+    formularioAdicionar: { elements: { situacao: { add: (/** @type {any} */ opcao) => opcoes.push(opcao.dados) } } },
+  });
+  runInContext(trecho[0], app);
+  assert.deepEqual(opcoes.map(([, valor]) => valor), situacoes);
+  assert.deepEqual(opcoes.filter(([, , padrao, marcada]) => padrao && marcada), [["Quero ler: próximos", "Próximos", true, true]]);
+});
+
+test("Remover mangá fica sozinho no fim dos detalhes, em vermelho", () => {
+  const criarElemento = () => {
+    /** @type {any} */
+    const elemento = { filhos: [], dataset: {}, className: "", setAttribute() {}, addEventListener() {} };
+    elemento.append = (/** @type {any[]} */ ...itens) => { elemento.filhos.push(...itens); };
+    elemento.replaceChildren = (/** @type {any[]} */ ...itens) => { elemento.filhos = itens; };
+    return elemento;
+  };
+  const detalhesObra = criarElemento();
+  Object.assign(app, {
+    document: { createElement: criarElemento }, detalhesObra, catalogoEditavel: true, abertosPelaLeitura: false, obraAberta: { titulo: "Ensaio", situacao: "Já li" },
+    mostrarRestante() {}, ...Object.fromEntries(["miniaturaDaObra", "seloLeitura", "criarEditorLeitura", "criarDadosDaObra", "criarEditorInicio"].map((nome) => [nome, criarElemento])),
+  });
+  app.renderizarDetalhes();
+  const [acoes, remocao] = detalhesObra.filhos.slice(-2);
+  const textos = (/** @type {any} */ lugar) => lugar.filhos.map((/** @type {any} */ item) => item.textContent);
+  assert.deepEqual([textos(acoes), textos(remocao), remocao.className], [["Escolher capa"], ["Remover mangá"], "remocao"]);
+  assert.match(valorNoEstilo(".remocao", "border-top") ?? "", /solid/);
+  assert.equal(valorNoEstilo('.remocao button, #form-remover [type="submit"]', "color"), "var(--perigo)", "A confirmação também fica em vermelho.");
+});
 
 test("cada aba mostra só as situações do seu grupo", () => {
   const esperado = { Todos: situacoes, Lendo: ["Lendo"], "Quero ler": ["Prioridade", "Próximos"], Lido: ["Já li"] };
@@ -198,7 +294,8 @@ test("os textos têm contraste de 4,5:1, inclusive sobre capas brancas no topo",
   const capaBranca = Array(3).fill(255 * brilho);
   const superficies = [capaBranca, ...["--tinta", "--folha", "--folha-alta"].map(cor)];
   const pares = [...["--papel", "--grafite"].flatMap((texto) => superficies.map((fundo) => ({ texto, fundo }))),
-    ...["--lapis", "--lapis-claro"].map((fundo) => ({ texto: "--lapis-tinta", fundo: cor(fundo) }))];
+    ...["--lapis", "--lapis-claro"].map((fundo) => ({ texto: "--lapis-tinta", fundo: cor(fundo) })),
+    ...["--folha", "--folha-alta"].map((fundo) => ({ texto: "--perigo", fundo: cor(fundo) }))];
   for (const { texto, fundo } of pares) {
     const [clara, escura] = [luminancia(cor(texto)), luminancia(fundo)].sort((a, b) => b - a);
     const contraste = (clara + 0.05) / (escura + 0.05);

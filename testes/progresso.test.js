@@ -669,17 +669,22 @@ test("Preencher capas verificadas troca só a imagem, sem refazer cartões, bot�
   /** @type {Map<string, any>} */
   const elementos = new Map();
   const elemento = (/** @type {string} */ seletor) => elementos.get(seletor)
-    ?? elementos.set(seletor, { ...criarElemento(), elements: { termo: criarElemento(), pendente: criarElemento() } }).get(seletor);
+    ?? elementos.set(seletor, { ...criarElemento(), dataset: {}, elements: { termo: criarElemento(), pendente: criarElemento() } }).get(seletor);
   const detalhes = { miniatura: "", refeitos: 0, fundos: 0, /** @type {string[]} */ pendentes: [] };
+  /** @type {string[]} */
+  const noMenu = [];
   runInContext(codigoCapas, pagina);
   Object.assign(pagina, {
+    abrirManutencao: {}, menuManutencao: { querySelectorAll: () => [elemento("#revisar-capas")].filter((item) => !item.hidden) },
     document: { querySelector: elemento }, URL, AbortController, capasIndisponiveis: new Map(), importacaoAtual: 0, podeSalvar: true, importando: false, colecaoEmPrevia: null,
     obraAberta: a, abertosPelaLeitura: true, origemDetalhes: cartoes()[0].firstElementChild,
     detalhesObra: { querySelector: () => ({ replaceWith: (/** @type {string} */ nova) => { detalhes.miniatura = nova; } }) },
     renderizarDetalhes: () => { detalhes.refeitos += 1; }, atualizarFundo: () => { detalhes.fundos += 1; },
     miniaturaDaObra: (/** @type {Obra} */ obra) => obra.capa, verificarImagemDeCapa: async () => true, primeiroVolumeSemAmbiguidade: (/** @type {any[]} */ [edicao]) => edicao,
     buscarEdicoesDeCapa: async (/** @type {string} */ titulo) => {
-      detalhes.pendentes.push(elemento("#revisar-capas").textContent);
+      detalhes.pendentes.push(elemento("#revisar-capas span").textContent);
+      noMenu.push(pagina.abrirManutencao.textContent, elemento("#preencher-capas span").textContent);
+      assert.equal(elemento("#preencher-capas small").hidden, true, "A explicação de preencher não vale para parar.");
       return [{ imagem: titulo === "Ensaio A" ? capaA : capaB, volume: 1 }];
     },
     editarObraSalva: (/** @type {string} */ id, /** @type {(obra: Obra) => void} */ editar) => {
@@ -692,6 +697,9 @@ test("Preencher capas verificadas troca só a imagem, sem refazer cartões, bot�
   await elemento("#preencher-capas").click();
   assert.match(elemento("#progresso-capas").textContent, /^Capas de volume 1 preenchidas: 2\. Títulos ainda pendentes: 0\.$/);
   assert.deepEqual(detalhes, { miniatura: capaA, refeitos: 0, fundos: 2, pendentes: ["Revisar capas pendentes (2)", "Revisar capas pendentes (1)"] });
+  assert.deepEqual(noMenu, ["Manutenção (2)", "Parar busca de capas", "Manutenção (1)", "Parar busca de capas"], "O número do menu acompanha a busca.");
+  assert.deepEqual([pagina.abrirManutencao.textContent, elemento("#preencher-capas span").textContent, elemento("#preencher-capas").hidden], ["Manutenção", "Preencher capas verificadas", true]);
+  assert.equal(elemento("#preencher-capas small").hidden, false);
   const depois = [...entradas(), ...cartoes()];
   assert.ok(depois.length === 4 && depois.every((item, indice) => item === antes[indice]), "Refazer um cartão apagaria o Desfazer e o foco dele.");
   assert.deepEqual(depois.map((item) => item.miniatura), [capaA, capaB, capaA, capaB]);
@@ -756,19 +764,19 @@ test("um total que chega depois troca os passos sem perder o foco nem o toque", 
   });
 });
 
-test("detalhes abertos por Continuar lendo ficam em janela também no computador", async (t) => {
-  /** @type {[string, boolean, boolean, boolean][]} nome, tela compacta, aberto pelo cartão e janela esperada */
+test("detalhes abertos fora do catálogo ficam em janela também no computador", async (t) => {
+  /** @type {[string, boolean, string, boolean][]} nome, tela compacta, lugar do botão usado e janela esperada */
   const casos = [
-    ["computador, pelo cartão", false, true, true], ["computador, pelo catálogo", false, false, false],
-    ["celular, pelo cartão", true, true, true], ["celular, pelo catálogo", true, false, true],
+    ["computador, pelo cartão", false, ".leitura-atual", true], ["computador, pelo menu Manutenção", false, ".topo", true], ["computador, pelo catálogo", false, "#titulos", false],
+    ["celular, pelo cartão", true, ".leitura-atual", true], ["celular, pelo catálogo", true, "#titulos", true],
   ];
-  for (const [nome, compacta, abertosPelaLeitura, janela] of casos) {
+  for (const [nome, compacta, lugar, janela] of casos) {
     await t.test(nome, () => {
       const pagina = carregarApp();
       const criarLugar = () => ({ hidden: true, open: false, conteudo: null, append(/** @type {any} */ item) { this.conteudo = item; }, showModal() { this.open = true; }, close() { this.open = false; } });
-      const [detalhesDesktop, detalhesCelular, detalhesObra] = [criarLugar(), criarLugar(), {}];
-      Object.assign(pagina, { obraAberta: {}, telaCompacta: { matches: compacta }, abertosPelaLeitura, detalhesDesktop, detalhesCelular, detalhesObra });
-      pagina.posicionarDetalhes();
+      const [detalhesDesktop, detalhesCelular, detalhesObra] = [criarLugar(), criarLugar(), { querySelector: () => ({ focus() {} }) }];
+      Object.assign(pagina, { telaCompacta: { matches: compacta }, titulos: { children: [] }, renderizarDetalhes() {}, detalhesDesktop, detalhesCelular, detalhesObra });
+      pagina.abrirDetalhes({}, { closest: (/** @type {string} */ seletor) => (seletor === lugar ? {} : null) });
       assert.deepEqual([detalhesCelular.open, detalhesDesktop.hidden], [janela, janela]);
       assert.equal((janela ? detalhesCelular : detalhesDesktop).conteudo, detalhesObra);
     });

@@ -6,7 +6,7 @@ Estante pessoal para organizar mangás, escolher a próxima leitura e acompanhar
 
 Abra o [Manga Backlog no GitHub Pages](https://gustavohenriquebernardoo.github.io/manga-backlog/). Não é preciso baixar o projeto nem criar conta. Use **Adicionar mangá** ou importe uma planilha `.xlsx` com a aba **V2** e os cabeçalhos **Manga**, **Volumes** e **Chapters**.
 
-A coleção e o progresso ficam no navegador, não no GitHub. A versão online começa vazia e não sincroniza com a versão local nem com outros dispositivos. Para levar uma coleção de um endereço ao outro, exporte o backup na origem e restaure no destino. Restaurar substitui a coleção do destino após confirmação.
+A coleção e o progresso ficam no navegador, não no GitHub. A versão online começa vazia e não sincroniza com a versão local nem com outros dispositivos. Para levar uma coleção de um endereço ao outro, use **Manutenção** e **Backup e restauração**: baixe o backup na origem e restaure no destino. Restaurar substitui a coleção do destino após confirmação.
 
 ## Usar localmente
 
@@ -18,10 +18,10 @@ O app oferece busca e filtros, modos Lista e Capas, acompanhamento de progresso 
 Cadastro manual, importação e acompanhamento funcionam localmente. Estas consultas são opcionais e precisam de internet:
 
 - cadastro: Kitsu;
-- capas: Kitsu e Open Library;
+- capas: Kitsu e Open Library, também ao adicionar uma obra encontrada na busca;
 - volumes e capítulos: Kitsu e Wikipédia em inglês.
 
-A conferência de volumes e capítulos só começa depois que você autoriza, no botão **Conferir volumes e capítulos**. A partir daí, o app confere sozinho as obras novas e, a cada 30 dias, as que ainda podem mudar. Só os títulos são enviados, e dá para desligar no mesmo lugar.
+A conferência de volumes e capítulos só começa depois que você autoriza, em **Manutenção**, no botão **Conferir volumes e capítulos**. A partir daí, o app confere sozinho as obras novas e, a cada 30 dias, as que ainda podem mudar. Só os títulos são enviados, e dá para desligar no mesmo lugar.
 
 As capas oficiais incluídas são creditadas em [capas.js](./capas.js). A leitura de arquivos Excel usa [fflate](./vendor/fflate-LICENSE.txt).
 

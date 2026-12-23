@@ -17,7 +17,16 @@
     <header class="topo">
       <h1>Manga Backlog</h1>
       <button id="adicionar-manga" type="button" hidden>Adicionar mangá</button>
-      <button id="abrir-backup" type="button" hidden>Backup e restauração</button>
+      <button id="abrir-manutencao" type="button" popovertarget="menu-manutencao" hidden>Manutenção</button>
+      <div id="menu-manutencao" class="menu" popover>
+        <button id="revisar-capas" type="button" hidden><span>Revisar capas pendentes</span><small>Você escolhe, uma obra por vez</small></button>
+        <button id="preencher-capas" type="button" hidden><span>Preencher capas verificadas</span><small>O app escolhe sozinho, só quando não há dúvida</small></button>
+        <p id="progresso-capas" role="status" hidden></p>
+        <button id="conferir-contagens" type="button" hidden><span>Conferir volumes e capítulos</span><small>Compara seus totais com a Kitsu e a Wikipédia</small></button>
+        <hr>
+        <button id="importar-planilha" type="button"><span>Importar planilha Excel</span><small>Mostra uma prévia; salvar substitui a coleção</small></button>
+        <button id="abrir-backup" type="button"><span>Backup e restauração</span><small>Baixa uma cópia ou restaura outra</small></button>
+      </div>
     </header>
 
     <div class="barra-colecao">
@@ -29,6 +38,7 @@
         <input id="arquivo" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
       </label>
       <p class="privacidade">A planilha não é enviada nem alterada. A coleção só é gravada neste navegador quando você escolhe salvar.</p>
+      <p id="dica-backup" class="privacidade">Já tem um backup? Abra <strong>Manutenção</strong> e escolha <strong>Backup e restauração</strong>.</p>
       <p id="aviso-endereco" class="privacidade" hidden>Este endereço permite apenas pré-visualizar a planilha. Para salvar, use a versão publicada no GitHub Pages ou abra o app local pelo atalho Abrir Manga Backlog.</p>
     </details>
     <p id="mensagem" role="status"></p>
@@ -54,18 +64,11 @@
           <button id="salvar-colecao" type="button">Salvar coleção</button>
           <button id="voltar-colecao" type="button" hidden>Voltar à coleção salva</button>
         </div>
-        <div class="barra-catalogo">
-          <div class="abas-leitura" id="abas-leitura" role="group" aria-label="Filtrar por leitura">
-            <button type="button" data-leitura="" aria-pressed="true">Todos</button>
-            <button type="button" data-leitura="Lendo" aria-pressed="false">Lendo</button>
-            <button type="button" data-leitura="quero-ler" aria-pressed="false">Quero ler</button>
-            <button type="button" data-leitura="Já li" aria-pressed="false">Lido</button>
-          </div>
-          <div class="cuidados-colecao">
-            <button id="revisar-capas" type="button" hidden>Revisar capas pendentes</button>
-            <button id="preencher-capas" type="button" hidden>Preencher capas verificadas</button>
-            <button id="conferir-contagens" type="button" hidden>Conferir volumes e capítulos</button>
-          </div>
+        <div class="abas-leitura" id="abas-leitura" role="group" aria-label="Filtrar por leitura">
+          <button type="button" data-leitura="" aria-pressed="true">Todos</button>
+          <button type="button" data-leitura="Lendo" aria-pressed="false">Lendo</button>
+          <button type="button" data-leitura="quero-ler" aria-pressed="false">Quero ler</button>
+          <button type="button" data-leitura="Já li" aria-pressed="false">Lido</button>
         </div>
         <div class="controles-catalogo filtros-catalogo">
           <label for="busca-titulo">Buscar por título
@@ -96,7 +99,6 @@
           <p id="resultado-catalogo" role="status"></p>
         </div>
         <p id="mensagem-leitura" role="status"></p>
-        <p id="progresso-capas" role="status" hidden></p>
         <p id="progresso-contagens" role="status" hidden></p>
         <ul id="titulos" class="titulos-catalogo modo-capas" aria-label="Títulos do catálogo"></ul>
         <details class="resumo-colecao"><summary>Resumo da coleção</summary><dl class="resumo" id="resumo"></dl></details>
@@ -128,7 +130,7 @@
     <form id="form-contagens" class="form-colecao">
       <h2 id="titulo-contagens">Conferir volumes e capítulos</h2>
       <p id="explicacao-contagens"></p>
-      <p id="estado-contagens"></p>
+      <p id="estado-contagens" role="status"></p>
       <h3 id="titulo-a-revisar" hidden>Obras a revisar</h3>
       <ul id="obras-a-revisar" class="resultados-obras" aria-labelledby="titulo-a-revisar" hidden></ul>
       <div class="acoes-dialogo">
@@ -158,13 +160,17 @@
     <form id="form-adicionar" class="form-colecao" novalidate>
       <h2 id="titulo-adicionar">Adicionar mangá</h2>
       <label>Título <input name="titulo" required autofocus></label>
-      <p class="ajuda-cadastro">Se houver internet, apenas o título é consultado no Kitsu. Você também pode preencher tudo manualmente.</p>
+      <p class="ajuda-cadastro">Se houver internet, só o título é consultado: no Kitsu, para achar a obra, e no Open Library, para achar as capas. Você também pode preencher tudo manualmente.</p>
       <p id="estado-busca-manga" role="status"></p>
       <button id="tentar-busca-manga" type="button" hidden>Tentar busca novamente</button>
       <ul id="resultados-busca-manga" class="resultados-obras" aria-label="Obras encontradas" hidden></ul>
+      <section id="capas-cadastro" class="capas-cadastro" tabindex="-1" aria-labelledby="titulo-capas-cadastro" hidden>
+        <h3 id="titulo-capas-cadastro">Escolha a capa</h3>
+        <ul id="opcoes-capa-cadastro" class="faixa-capas"></ul>
+        <p id="estado-capas-cadastro" class="ajuda-cadastro" role="status"></p>
+      </section>
       <button id="preencher-manualmente" type="button">Preencher manualmente</button>
       <button id="buscar-capa-cadastro" type="button">Buscar capa do volume 1</button>
-      <div id="revisao-capa-cadastro" aria-live="polite" hidden></div>
       <p id="fonte-manga" class="ajuda-cadastro" hidden></p>
       <div id="divergencias-manga" class="ajuda-cadastro" hidden></div>
       <label>Gênero (opcional) <input name="generos"></label>

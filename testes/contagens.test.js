@@ -1030,7 +1030,7 @@ function simularConferidor({ mangas, autorizada = false, cheio = false, aoPedir 
       addEventListener: (/** @type {string} */ tipo, /** @type {() => void} */ acao) => { ouvintes.set(tipo, acao); },
       acionar: (tipo = "click") => ouvintes.get(tipo)?.({ preventDefault() {} }),
       replaceChildren: (/** @type {Dados[]} */ ...filhos) => { criado.children = filhos; },
-      contains: () => false, append() {}, focus() {}, showModal: () => { criado.open = true; }, close: () => { criado.open = false; },
+      contains: () => false, append() {}, focus: () => { criado.focado = true; }, showModal: () => { criado.open = true; }, close: () => { criado.open = false; },
     };
     return criado;
   };
@@ -1067,6 +1067,8 @@ function simularConferidor({ mangas, autorizada = false, cheio = false, aoPedir 
     },
     chaveColecao: "colecao", chaveConferencia: "conferencia", colecaoSalva: null, colecaoEmPrevia: null, importando: false, podeSalvar: true,
     catalogo: mangas, catalogoEditavel: true, obraAberta: null, titulos: { children: [] }, leiturasAtuais: { children: [] },
+    abrirManutencao: elemento(),
+    menuManutencao: { querySelectorAll: () => [pagina("#conferir-contagens")].filter((item) => item.dataset.pendencias && !item.hidden) },
   });
   const conferidor = ambiente.configurarConferencia();
   return {
@@ -1099,7 +1101,13 @@ test("CA-10: nenhum título sai do app antes do clique; depois dele, a conferên
   assert.equal(app10.pagina("#desligar-contagens").hidden, true);
 
   app10.pagina("#form-contagens").acionar("submit");
+  assert.equal(app10.pagina("#dialog-contagens").open, true, "O andamento aparece na própria janela, perto do menu.");
+  assert.match(app10.pagina("#estado-contagens").textContent, /^Conferindo volumes e capítulos/);
+  assert.equal(app10.pagina("#fechar-contagens").focado, true, "O botão usado some; o foco vai para Fechar.");
+  assert.equal(app10.pagina("#estado-contagens").atributos["aria-busy"], "true");
   await app10.terminar();
+  assert.match(app10.pagina("#estado-contagens").textContent, /^Volumes: conferido 0 · a revisar 0 · não conferido 2\./);
+  assert.equal(app10.pagina("#estado-contagens").atributos["aria-busy"], "false");
   assert.deepEqual(app10.enviados("kitsu.app"), ["Obra 1", "Obra 2"]);
   assert.equal(app10.conferidas(), 2);
   assert.equal(app10.autorizacao().autorizadaEm, `${hoje}T12:00:00.000Z`);
@@ -1123,11 +1131,25 @@ test("o resumo na página acompanha as escolhas feitas depois da conferência", 
   });
   conferidor.continuar();
   await terminar();
-  assert.match(mensagem(), /^Conferência concluída\. Volumes: conferido 0 · a revisar 1 · .* Abra Conferir volumes e capítulos/);
+  assert.match(mensagem(), /^Conferência concluída\. Volumes: conferido 0 · a revisar 1 · .* Abra Conferir volumes e capítulos, em Manutenção,/);
+  const noMenu = () => [pagina("#conferir-contagens span").textContent, ambiente.abrirManutencao.textContent];
+  assert.deepEqual(noMenu(), ["Conferir volumes e capítulos (1 a revisar)", "Manutenção (1)"]);
+  /** @type {any[]} */
+  const aberta = [];
+  const criarElemento = ambiente.document.createElement;
+  ambiente.document.createElement = () => Object.assign(criarElemento(), { append(/** @type {any} */ filho) { Object.assign(this, { filho }); } });
+  Object.assign(ambiente, {
+    criarBotao: (/** @type {string} */ _texto, /** @type {Function} */ acao) => Object.assign(criarElemento(), { acao }),
+    abrirDetalhes: (/** @type {any[]} */ ...dados) => aberta.push(...dados), detalhesObra: { querySelector: () => null },
+  });
+  pagina("#conferir-contagens").acionar();
+  pagina("#obras-a-revisar").children[0].filho.acao();
+  assert.deepEqual([aberta[0].titulo, aberta[1] === ambiente.abrirManutencao, pagina("#dialog-contagens").open], ["Ensaio", true, false], "Ao fechar os detalhes, o foco volta ao menu.");
 
   ambiente.colecaoEmPrevia = { mangas: [] };
   conferidor.atualizar();
   assert.equal(pagina("#progresso-contagens").hidden, true, "A prévia de outra coleção não mostra o resumo desta.");
+  assert.equal(ambiente.abrirManutencao.textContent, "Manutenção", "Nem as pendências dela.");
   ambiente.colecaoEmPrevia = null;
 
   ambiente.escolherTotal(mangas[0], "volume", null);
@@ -1135,6 +1157,7 @@ test("o resumo na página acompanha as escolhas feitas depois da conferência", 
   assert.equal(pagina("#progresso-contagens").hidden, false);
   assert.match(mensagem(), /^Conferência concluída\. Volumes: conferido 1 · a revisar 0 · /);
   assert.doesNotMatch(mensagem(), /Abra Conferir/);
+  assert.deepEqual(noMenu(), ["Conferir volumes e capítulos", "Manutenção"]);
 
   pagina("#desligar-contagens").acionar();
   conferidor.atualizar();
