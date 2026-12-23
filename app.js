@@ -31,8 +31,6 @@ const acoesPrevia = document.querySelector("#acoes-previa");
 const avisoSubstituicao = document.querySelector("#aviso-substituicao");
 const salvar = document.querySelector("#salvar-colecao");
 const voltar = document.querySelector("#voltar-colecao");
-const editorInicio = document.querySelector("#editor-inicio");
-const editorProgresso = document.querySelector("#editor-progresso");
 const botaoAdicionarManga = document.querySelector("#adicionar-manga");
 const abrirManutencao = document.querySelector("#abrir-manutencao");
 const menuManutencao = document.querySelector("#menu-manutencao");
@@ -55,6 +53,14 @@ const publicacoes = {
 const formatoBackup = "manga-backlog:backup";
 // O que um passo da leitura altera, e que "Desfazer" devolve.
 const camposDaLeitura = ["progresso", "situacaoPessoal", "inicioPessoal", "conclusaoPessoal"];
+// O que a janela Editar altera além da leitura. A conferência, que ela também refaz, é tratada à parte.
+const camposDaObra = ["titulo", "generos", "publicacao", "volumes", "capitulos", "tempo", "totaisParaCalculo", "capa", "edicaoCapa"];
+// Campos da janela Editar, na ordem da tela.
+const rotulosDaEdicao = {
+  valor: "Último lido", unidade: "Contar por", situacao: "Minha leitura", inicio: "Data de início", conclusao: "Data de conclusão",
+  titulo: "Título", generos: "Gênero", publicacao: "Publicação", volumes: "Volumes", capitulos: "Capítulos", tempo: "Tempo estimado",
+  totalVolumes: "Total de volumes", totalCapitulos: "Total de capítulos",
+};
 const unidadesProgresso = ["capitulo", "volume"];
 const enderecoLocal = "http://127.0.0.1:43295";
 const pastaPublicada = "/manga-backlog/";
@@ -77,12 +83,15 @@ let origemDetalhes = null;
 let abertosPelaLeitura = false;
 let abertosEmJanela = false;
 let abertosEm = 0;
+/** Altura da capa na tela antes e depois de abrir os detalhes ao lado; só diferem quando a página acabou e não deu para rolar. */
+let alturasAoAbrir = [0, 0];
 let ultimoToque = 0;
 const capasIndisponiveis = new Map();
 const cadastroAssistido = configurarCadastroAssistido();
 configurarBackup();
 const seletorDeCapa = configurarSeletorDeCapa();
 const conferidor = configurarConferencia();
+const janelaEditar = configurarEdicao();
 
 modoLista.addEventListener("click", () => alterarVisualizacao(false));
 modoCapas.addEventListener("click", () => alterarVisualizacao(true));
@@ -1508,7 +1517,15 @@ function configurarConferencia() {
     conferir();
     fechar.focus();
   });
-  return { atualizar, continuar };
+  return {
+    atualizar, continuar,
+    /** Confere uma obra que mudou de título, mesmo que uma fonte tenha recusado o anterior. @param {string} id */
+    refazer(id) {
+      recusadas.delete(id);
+      continuar();
+    },
+    ligada: () => !!lerAutorizacao(),
+  };
 }
 
 function descreverConsultaManga(consulta) {
@@ -1683,11 +1700,7 @@ function criarCartaoLeitura(manga) {
   item.dataset.id = manga.id;
   const abrir = criarBotao(manga.titulo, () => abrirDetalhes(manga, abrir), "titulo-entrada");
   const ficha = criarTexto("div", "", "ficha-leitura");
-  if (situacaoAtual(manga) !== "Já li") {
-    ficha.append(criarBotao("Editar progresso", (evento) => {
-      abrirEditorProgresso(manga, evento.currentTarget).valor.focus();
-    }, "editar-atalho"));
-  }
+  ficha.append(criarBotaoEditar(manga, "editar-atalho"));
   const estado = criarTexto("p", "", "estado-leitura");
   estado.setAttribute("role", "status");
   item.append(miniaturaDaObra(manga), abrir, ficha, estado);
@@ -1714,15 +1727,14 @@ function preencherCartao(item, manga) {
   if (restante) item.append(restante);
 }
 
-/**
- * @param {Record<string, any>} manga @param {HTMLElement} origem recebe o foco quando os detalhes fecharem
- * @returns {Record<string, any>} campos do editor de progresso, já visível
- */
-function abrirEditorProgresso(manga, origem) {
-  abrirDetalhes(manga, origem);
-  const formulario = detalhesObra.querySelector(".editor-progresso");
-  formulario.closest("details").open = true;
-  return formulario.elements;
+/** @param {Record<string, any>} manga @param {string} [classe] @returns {HTMLButtonElement} achado por [data-editar] para receber o foco de volta */
+function criarBotaoEditar(manga, classe) {
+  // Na obra recém-terminada, ele surge onde estava "Terminei"; um toque duplo não pode abrir a janela.
+  const botao = criarBotao("Editar", ignorarToqueSeguido((evento) => janelaEditar.abrir(manga.id, evento.currentTarget)), classe);
+  botao.dataset.editar = "";
+  // São vários na mesma tela; o leitor de tela precisa dizer de qual obra é cada um.
+  botao.setAttribute("aria-label", `Editar ${manga.titulo}`);
+  return botao;
 }
 
 /**
@@ -1813,7 +1825,7 @@ function criarAvanco(manga, unidade) {
   return criarBotaoDePasso("avancar", unidade === "capitulo" ? "+1 capítulo" : "+1 volume", (evento) => registrarPasso(manga, evento, (atual) => {
     const recente = atual.progresso;
     if (situacaoAtual(atual) === "Já li" || recente?.unidade !== progresso?.unidade || recente?.valor !== progresso?.valor) {
-      throw new Error("O progresso mudou. Abra o editor para atualizar.");
+      throw new Error("O progresso mudou. Abra Editar para ver o atual.");
     }
     if (recente && !unidadesParaAvancar(atual).length) throw new Error("O progresso já alcançou o total informado.");
     atual.progresso = { ...recente, unidade, valor: String(Number(recente?.valor ?? 0) + 1) };
@@ -1839,24 +1851,32 @@ function criarFim(manga, classe) {
 }
 
 /**
+ * @param {string} passo @param {string} texto @param {(evento: MouseEvent) => void} acao @param {string} classe
+ * @param {boolean} [aceitaSeguidos] veja ignorarToqueSeguido @returns {HTMLButtonElement}
+ */
+function criarBotaoDePasso(passo, texto, acao, classe, aceitaSeguidos = false) {
+  const botao = criarBotao(texto, ignorarToqueSeguido(acao, aceitaSeguidos), classe);
+  botao.dataset.passo = passo;
+  return botao;
+}
+
+/**
  * Um passo troca os botões de lugar: "Terminei" aparece onde estava o "+1", e "Desfazer", onde estava "Terminei". Por isso
  * o botão ignora o toque a menos de meio segundo do anterior ou da hora em que ele surgiu: era para o botão de antes.
  * A contagem de cliques do navegador (`detail`) não serve, porque no celular pode voltar a 1 no meio de uma sequência.
- * @param {string} passo @param {string} texto @param {(evento: MouseEvent) => void} acao @param {string} classe
+ * @param {(evento: MouseEvent) => void} acao
  * @param {boolean} [aceitaSeguidos] só no "+1" de quem já tem progresso, para avançar vários capítulos.
  *   Ele ignora apenas o segundo toque de quem acabou de abrir os detalhes.
- * @returns {HTMLButtonElement}
+ * @returns {(evento: MouseEvent) => void} ação para um botão criado agora
  */
-function criarBotaoDePasso(passo, texto, acao, classe, aceitaSeguidos = false) {
+function ignorarToqueSeguido(acao, aceitaSeguidos = false) {
   const surgiu = performance.now();
-  const botao = criarBotao(texto, (evento) => {
+  return (evento) => {
     const anteriores = aceitaSeguidos ? [abertosEm] : [ultimoToque, surgiu];
     const seguido = anteriores.some((antes) => Math.abs(evento.timeStamp - antes) < 500);
     ultimoToque = evento.timeStamp;
     if (!seguido) acao(evento);
-  }, classe);
-  botao.dataset.passo = passo;
-  return botao;
+  };
 }
 
 /** Recusa o passo de uma tela desatualizada. @param {Record<string, any>} atual obra salva @param {Record<string, any>} manga obra da tela */
@@ -1885,32 +1905,47 @@ function registrarPasso(manga, evento, editar, descrever, podeDesfazer = true) {
       antes = copiarLeitura(atual);
       editar(atual);
     });
-    const aviso = descrever(obra);
-    const nosDetalhes = detalhesObra.contains(botao);
-    atualizarObraVisivel(obra, !nosDetalhes);
-    if (obraAberta?.id === obra.id) renderizarDetalhes();
-    const cartao = nosDetalhes ? null : cartaoDaObra(obra.id);
-    mensagemLeitura.textContent = cartao ? "" : `${aviso.replace(/\.$/, "")}: ${manga.titulo}.`;
-    const lugar = nosDetalhes ? detalhesObra : cartao;
-    if (!lugar) return;
-    const estado = lugar.querySelector(".estado-leitura, [data-estado-detalhes]");
-    estado.textContent = aviso;
-    if (podeDesfazer) estado.append(" ", criarDesfazer(obra, antes));
-    // O lugar foi refeito, então o leitor de tela recebe o aviso junto com o foco. "Terminei" não o recebe: um toque a mais concluiria a obra.
-    const foco = lugar.querySelector("[data-passo=avancar]") ?? lugar.querySelector(nosDetalhes ? "h2" : "button");
-    foco.ariaDescribedByElements = [estado];
-    foco.focus({ preventScroll: true });
+    mostrarMudanca(obra, detalhesObra.contains(botao), descrever(obra), podeDesfazer ? () => criarDesfazer(obra, antes) : null);
   } catch (falha) {
-    const aviso = botao.closest(".leitura-atual")?.querySelector(".estado-leitura")
-      ?? detalhesObra.querySelector("[data-estado-detalhes]");
-    mensagemLeitura.textContent = "";
-    aviso.textContent = falha.message;
+    const aviso = avisarNoLugar(botao, falha.message);
     // "Desfazer" fica dentro do aviso: sem isto, a falha o apagaria, e não daria para tentar de novo.
     if (botao.dataset.passo === "desfazer") {
       aviso.append(" ", botao);
       botao.focus({ preventScroll: true });
     }
   }
+}
+
+/**
+ * Mostra uma obra já gravada e avisa no lugar em que o botão foi usado, o cartão ou os detalhes.
+ * @param {Record<string, any>} obra @param {boolean} nosDetalhes @param {string} aviso
+ * @param {(() => HTMLButtonElement) | null} criarVolta cria o "Desfazer" que acompanha o aviso
+ * @param {string} [destino] seletor do botão que recebe o foco
+ */
+function mostrarMudanca(obra, nosDetalhes, aviso, criarVolta, destino = "[data-passo=avancar]") {
+  atualizarObraVisivel(obra, !nosDetalhes);
+  if (obraAberta?.id === obra.id) renderizarDetalhes();
+  const cartao = nosDetalhes ? null : cartaoDaObra(obra.id);
+  mensagemLeitura.textContent = cartao ? "" : `${aviso.split(". ")[0].replace(/\.$/, "")}: ${obra.titulo}.`;
+  const lugar = nosDetalhes ? detalhesObra : cartao;
+  const estado = lugar?.querySelector(".estado-leitura, [data-estado-detalhes]");
+  // Sem o cartão, ou com os detalhes já fechados, fica o resumo no catálogo.
+  if (!estado) return;
+  estado.textContent = aviso;
+  if (criarVolta) estado.append(" ", criarVolta());
+  // O lugar foi refeito, então o leitor de tela recebe o aviso junto com o foco. "Terminei" não o recebe: um toque a mais concluiria a obra.
+  const foco = lugar.querySelector(destino) ?? lugar.querySelector(nosDetalhes ? "h2" : "button");
+  foco.ariaDescribedByElements = [estado];
+  foco.focus({ preventScroll: true });
+}
+
+/** @param {HTMLElement} botao de um cartão ou dos detalhes @param {string} texto @returns {HTMLElement} aviso do lugar em que o botão está */
+function avisarNoLugar(botao, texto) {
+  const aviso = botao.closest(".leitura-atual")?.querySelector(".estado-leitura")
+    ?? detalhesObra.querySelector("[data-estado-detalhes]");
+  mensagemLeitura.textContent = "";
+  aviso.textContent = texto;
+  return aviso;
 }
 
 /**
@@ -1924,6 +1959,27 @@ function criarDesfazer(obra, antes) {
     for (const campo of camposDaLeitura) delete atual[campo];
     Object.assign(atual, antes);
   }, () => "Passo desfeito.", false), "desfazer");
+}
+
+/**
+ * Volta uma edição inteira, e só se nada do que ela mudou foi alterado depois.
+ * @param {Record<string, any>} obra como Editar a gravou @param {Record<string, any>} antes a obra toda, antes disso
+ * @returns {HTMLButtonElement}
+ */
+function criarDesfazerEdicao(obra, antes) {
+  const igual = (a, b, campo) => JSON.stringify(a[campo]) === JSON.stringify(b[campo]);
+  const mudados = [...camposDaLeitura, ...camposDaObra].filter((campo) => !igual(obra, antes, campo));
+  return criarBotaoDePasso("desfazer", "Desfazer", (evento) => registrarPasso(obra, evento, (atual) => {
+    if (!mudados.every((campo) => igual(atual, obra, campo))) throw new Error("A obra mudou depois desta edição. Nada foi desfeito.");
+    // A conferência que chegou depois continua valendo, menos se for do título que está saindo.
+    const voltaConferencia = mudados.includes("titulo") || igual(atual, obra, "conferencia");
+    for (const campo of voltaConferencia ? [...mudados, "conferencia"] : mudados) {
+      if (Object.hasOwn(antes, campo)) atual[campo] = antes[campo];
+      else delete atual[campo];
+    }
+    if (voltaConferencia) return;
+    for (const unidade of unidadesProgresso) if (mudados.includes(campoDaUnidade(unidade))) decidirDeNovo(atual, unidade);
+  }, () => "Alterações desfeitas.", false), "desfazer");
 }
 
 function editarObraSalva(id, editar) {
@@ -1941,6 +1997,7 @@ function editarObraSalva(id, editar) {
 
 /** @param {Record<string, any>} obra já gravada @param {boolean} [peloCartao] se a mudança veio de um botão do cartão, ele fica até com a obra terminada */
 function atualizarObraVisivel(obra, peloCartao = false) {
+  const outroTitulo = catalogo.some((item) => item.id === obra.id && item.titulo !== obra.titulo);
   catalogo = catalogo.map((item) => item.id === obra.id ? obra : item);
   if (obraAberta?.id === obra.id) obraAberta = obra;
   const entrada = [...titulos.children].find((item) => item.dataset.id === obra.id);
@@ -1952,7 +2009,8 @@ function atualizarObraVisivel(obra, peloCartao = false) {
   atualizarResumo();
   atualizarCatalogo();
   seletorDeCapa.atualizarPendencias();
-  conferidor.atualizar();
+  if (outroTitulo) conferidor.refazer(obra.id);
+  else conferidor.atualizar();
   // Os outros cartões só são refeitos quando uma obra entra ou sai: se mudassem de lugar, um segundo toque cairia em outra obra.
   const cartao = cartaoDaObra(obra.id);
   const lendo = situacaoAtual(obra) === "Lendo";
@@ -1991,8 +2049,18 @@ function abrirDetalhes(manga, origem) {
     entrada.firstElementChild.setAttribute("aria-expanded", String(catalogoEditavel ? entrada.dataset.id === manga.id : entrada.contains(origem)));
   }
   renderizarDetalhes();
+  // Com os detalhes ao lado, a grade tem menos colunas, e a capa usada iria para outra linha, às vezes fora da tela.
+  const altura = origem.getBoundingClientRect().top;
   posicionarDetalhes();
+  levarAAltura(origem, altura);
+  alturasAoAbrir = [altura, origem.getBoundingClientRect().top];
   detalhesObra.querySelector("h2").focus({ preventScroll: true });
+}
+
+/** Rola a página até o elemento ficar nessa altura da tela. @param {HTMLElement} elemento @param {number} altura */
+function levarAAltura(elemento, altura) {
+  const deslocou = elemento.getBoundingClientRect().top - altura;
+  if (deslocou) scrollBy({ top: deslocou, behavior: "instant" });
 }
 
 /** O painel lateral só está à vista no catálogo; de outro lugar, os detalhes abrem em janela também no computador, sem rolar a página. */
@@ -2002,7 +2070,7 @@ function posicionarDetalhes() {
   if (!obraAberta) return;
   if (emJanela) {
     detalhesCelular.append(detalhesObra);
-    if (!detalhesCelular.open) detalhesCelular.showModal();
+    if (!detalhesCelular.open) janelaEditar.continuarNaFrente(() => detalhesCelular.showModal());
   } else {
     detalhesDesktop.append(detalhesObra);
     if (detalhesCelular.open) detalhesCelular.close();
@@ -2010,16 +2078,18 @@ function posicionarDetalhes() {
 }
 
 function fecharDetalhes(restaurarFoco = true) {
+  const origem = restaurarFoco && origemDetalhes?.isConnected && !origemDetalhes.closest("[hidden]") ? origemDetalhes : null;
+  const altura = origem?.getBoundingClientRect().top;
+  const [antesDeAbrir, aberta] = alturasAoAbrir;
   obraAberta = null;
   if (detalhesCelular.open) detalhesCelular.close();
   detalhesDesktop.hidden = true;
+  // Quem não rolou a página volta ao ponto exato de antes; quem rolou continua onde está.
+  if (origem) levarAAltura(origem, altura === aberta ? antesDeAbrir : altura);
   detalhesDesktop.append(detalhesObra);
   detalhesObra.replaceChildren();
   for (const botao of titulos.querySelectorAll('[aria-expanded="true"]')) botao.setAttribute("aria-expanded", "false");
-  if (restaurarFoco) {
-    const origem = origemDetalhes?.isConnected && !origemDetalhes.closest("[hidden]") ? origemDetalhes : buscaTitulo;
-    origem.focus({ preventScroll: true });
-  }
+  if (restaurarFoco) (origem ?? buscaTitulo).focus({ preventScroll: true });
   origemDetalhes = null;
 }
 
@@ -2032,33 +2102,19 @@ function renderizarDetalhes() {
   titulo.tabIndex = -1;
   const voltar = criarBotao(abertosPelaLeitura ? "Voltar às leituras" : "Voltar ao catálogo", () => fecharDetalhes(), "voltar-detalhes");
   const ficha = criarTexto("div", "", "ficha-manga");
-  const indicadores = {
-    leitura: criarTexto("div", "", "restante-leitura"),
-    tempo: criarTexto("p", "", "tempo-restante"),
-  };
   const estado = criarTexto("p", "", "estado-detalhes");
   estado.dataset.estadoDetalhes = "";
   estado.setAttribute("role", "status");
   const leitor = document.createElement("div");
-  leitor.append(titulo, seloLeitura(manga), indicadores.leitura, indicadores.tempo);
+  leitor.append(titulo, seloLeitura(manga), criarTexto("div", "", "restante-leitura"));
   ficha.append(miniaturaDaObra(manga), leitor);
   cabecalho.append(voltar, ficha);
   const passos = criarTexto("div", "", "acoes-dialogo passos-detalhes");
-  if (catalogoEditavel) passos.append(...criarPassos(manga, true));
-  // O aviso vem depois dos botões, para não empurrar o "+1" entre um toque e outro.
-  detalhesObra.replaceChildren(cabecalho, passos, estado);
-  mostrarRestante(manga, indicadores);
+  if (catalogoEditavel) passos.append(...criarPassos(manga, true), criarBotaoEditar(manga));
+  // O aviso e o que falta ler vêm depois dos botões: mudam de altura e empurrariam o "+1" entre um toque e outro.
+  detalhesObra.replaceChildren(cabecalho, passos, estado, criarTexto("div", "", "falta-ler"), criarDadosDaObra(manga));
+  mostrarRestante(manga);
 
-  if (catalogoEditavel) {
-    if (situacaoAtual(manga) !== "Já li") {
-      const editor = document.createElement("details");
-      editor.append(criarTexto("summary", "Editar progresso"), criarEditorProgresso(manga));
-      detalhesObra.append(editor);
-    }
-    detalhesObra.append(criarEditorLeitura(manga));
-  }
-
-  detalhesObra.append(criarDadosDaObra(manga));
   const capaLocal = localizarCapa(manga.titulo);
   if (!manga.capa && capaLocal?.revisao) detalhesObra.append(criarTexto("p", capaLocal.revisao, "capa-revisao"));
   if (manga.edicaoCapa && /^https:\/\/openlibrary\.org\/books\/OL\d+M$/.test(manga.edicaoCapa.fonte)) {
@@ -2074,7 +2130,7 @@ function renderizarDetalhes() {
     acoes.append(criarBotao(manga.capa || capaLocal?.arquivo ? "Trocar capa" : "Escolher capa", () => seletorDeCapa.abrir(manga)));
     const remocao = criarTexto("div", "", "remocao");
     remocao.append(criarBotao("Remover mangá", () => pedirRemocao(manga)));
-    detalhesObra.append(criarEditorInicio(manga), acoes, remocao);
+    detalhesObra.append(acoes, remocao);
   }
 }
 
@@ -2181,7 +2237,7 @@ function criarRevisaoDoTotal(manga, unidade) {
   })));
   let pergunta = "Os números não batem. Qual vale para esta obra?";
   if (!opcoes.length) {
-    pergunta = "Seu progresso passou destes números. Se ele estiver certo, informe o total em Editar progresso."
+    pergunta = `Seu progresso passou destes números. Se ele estiver certo, corrija os ${unidade === "volume" ? "volumes" : "capítulos"} em Editar.`
       + (manga.conferencia.contagens.completa ? "" : " Com a conferência automática ligada, o app consulta as fontes de novo a partir de amanhã.");
   }
   bloco.append(titulo, criarTexto("p", pergunta), lista, erro, acoes);
@@ -2211,7 +2267,7 @@ function salvarEscolha(manga, unidade, total) {
 }
 
 /**
- * Mostra os totais novos sem recriar botões em foco nem editores: nada do que está sendo digitado se perde.
+ * Mostra os totais novos sem recriar botões em foco.
  * @param {Record<string, any>[]} obras já gravadas
  */
 function atualizarContagensVisiveis(obras) {
@@ -2230,9 +2286,7 @@ function atualizarContagensVisiveis(obras) {
 
 /** @param {Record<string, any>} manga a obra aberta nos detalhes */
 function atualizarTotaisNosDetalhes(manga) {
-  mostrarRestante(manga, {
-    leitura: detalhesObra.querySelector(".restante-leitura"), tempo: detalhesObra.querySelector(".tempo-restante"),
-  });
+  mostrarRestante(manga);
   if (catalogoEditavel) refazerPassos(detalhesObra.querySelector(".passos-detalhes"), criarPassos(manga, true), detalhesObra.querySelector("h2"));
   const dados = detalhesObra.querySelector(".dados-obra");
   const emFoco = dados.contains(document.activeElement) ? document.activeElement : null;
@@ -2259,9 +2313,10 @@ function dataInicio(manga) {
   return dataIso(Object.hasOwn(manga, "inicioPessoal") ? manga.inicioPessoal : manga.inicio);
 }
 
-/** @param {Record<string, any>} manga @returns {string} a de "Terminei" só vale com a obra em "Lido"; fora disso, a da planilha */
+/** @param {Record<string, any>} manga @returns {string} a de "Terminei" ou de Editar, até apagada, só vale com a obra em "Lido"; fora disso, a da planilha */
 function dataConclusao(manga) {
-  return (situacaoAtual(manga) === "Já li" && dataIso(manga.conclusaoPessoal)) || dataIso(manga.conclusao);
+  const daPessoa = situacaoAtual(manga) === "Já li" && Object.hasOwn(manga, "conclusaoPessoal");
+  return dataIso(daPessoa ? manga.conclusaoPessoal : manga.conclusao);
 }
 
 /** @param {Date} [agora] @returns {string} data em ISO no fuso do aparelho; à noite, no Brasil, toISOString já daria a de amanhã */
@@ -2273,158 +2328,352 @@ function exibirData(iso) {
   return iso ? iso.split("-").reverse().join("/") : "—";
 }
 
-function criarEditorInicio(manga) {
-  const formulario = editorInicio.content.firstElementChild.cloneNode(true);
-  formulario.setAttribute("aria-label", `Data de início de ${manga.titulo}`);
-  const campo = formulario.elements.inicio;
-  const aviso = formulario.querySelector("[data-inicio-mensagem]");
-  campo.value = dataInicio(manga);
-  campo.addEventListener("input", () => { aviso.textContent = ""; });
-  formulario.addEventListener("submit", (evento) => {
-    evento.preventDefault();
-    const novaData = dataIso(campo.value);
-    if (campo.value && !novaData) {
-      aviso.textContent = "Informe uma data de início válida.";
-      return;
-    }
-    try {
-      const obra = editarObraSalva(manga.id, (atual) => { atual.inicioPessoal = novaData || null; });
-      atualizarObraVisivel(obra);
-      renderizarDetalhes();
-      detalhesObra.querySelector(".editor-inicio input").focus({ preventScroll: true });
-      detalhesObra.querySelector("[data-inicio-mensagem]").textContent = novaData ? "Data de início salva." : "Data de início removida.";
-    } catch (falha) {
-      aviso.textContent = falha.message;
-    }
-  });
-  return formulario;
+/**
+ * O que a janela Editar mostra de uma obra, sempre em texto. Serve também para saber se outra aba mudou algo.
+ * @param {Record<string, any>} obra @returns {Record<string, string>} um valor para cada campo de rotulosDaEdicao
+ */
+function valoresParaEditar(obra) {
+  const { progresso, totaisParaCalculo: totais } = obra;
+  const tempo = obra.tempo ?? "";
+  return {
+    valor: progresso?.valor.replace(".", ",") ?? "", unidade: progresso?.unidade ?? "capitulo",
+    situacao: situacaoAtual(obra), inicio: dataInicio(obra), conclusao: dataConclusao(obra),
+    titulo: obra.titulo, generos: obra.generos ?? "", publicacao: publicacoes[classificarPublicacao(obra.publicacao)]?.valor ?? "",
+    volumes: obra.volumes ?? "", capitulos: obra.capitulos ?? "",
+    tempo: lerFaixaDeHoras(tempo) ? tempo.replace(/\s*h\s*$/i, "").replaceAll(".", ",") : tempo,
+    totalVolumes: String(totais?.volume?.total ?? ""), totalCapitulos: String(totais?.capitulo?.total ?? ""),
+  };
 }
 
-function criarEditorLeitura(manga) {
-  const formulario = document.createElement("form");
-  formulario.className = "editor-leitura";
-  const rotulo = criarTexto("label", "Minha leitura");
-  const seletor = document.createElement("select");
-  const anterior = situacaoAtual(manga);
-  seletor.setAttribute("aria-label", "Minha leitura de " + manga.titulo);
-  for (const situacao of situacoesLeitura) seletor.add(new Option(rotuloDaSituacao(situacao), situacao));
-  seletor.value = anterior;
-  rotulo.append(seletor);
-  const botao = criarTexto("button", "Salvar situação");
-  botao.type = "submit";
-  botao.disabled = true;
-  formulario.append(rotulo, botao);
-  seletor.addEventListener("change", () => { botao.disabled = seletor.value === anterior; });
-  formulario.addEventListener("submit", (evento) => {
-    evento.preventDefault();
-    const novaSituacao = seletor.value;
-    if (!situacoesLeitura.includes(novaSituacao) || novaSituacao === anterior) return;
-    try {
-      const obra = editarObraSalva(manga.id, (atual) => {
-        // Fora de "Lido", a data guardada por "Terminei" é de uma leitura anterior; a lista não diz quando foi a nova.
-        if (situacaoAtual(atual) !== "Já li") delete atual.conclusaoPessoal;
-        atual.situacaoPessoal = novaSituacao;
-      });
-      atualizarObraVisivel(obra);
-      renderizarDetalhes();
-      detalhesObra.querySelector(".editor-leitura select").focus({ preventScroll: true });
-      detalhesObra.querySelector("[data-estado-detalhes]").textContent = "Situação salva.";
-    } catch (falha) {
-      detalhesObra.querySelector("[data-estado-detalhes]").textContent = falha.message;
-    }
-  });
-  return formulario;
+/** @param {string} texto horas digitadas, como "20", "2,5", "18–22" ou "18 a 22" @returns {string | null} como a coleção guarda; nulo se não der para ler */
+function lerTempoDigitado(texto) {
+  const limpo = texto.trim().replace(/\s*h(?:oras?)?$/i, "").replace(/\s+(?:a|até)\s+/i, "–");
+  if (!limpo) return "";
+  const faixa = lerFaixaDeHoras(`${limpo} h`);
+  return faixa && faixa.minimo <= faixa.maximo ? `${limpo} h` : null;
 }
 
-function criarEditorProgresso(manga) {
-  const formulario = editorProgresso.content.firstElementChild.cloneNode(true);
-  formulario.setAttribute("aria-label", `Progresso de ${manga.titulo}`);
-  const unidade = formulario.elements.unidade;
-  const valor = formulario.elements.valor;
-  const total = formulario.elements.total;
-  const atual = formulario.querySelector("[data-progresso-atual]");
-  const aviso = formulario.querySelector("[data-progresso-mensagem]");
-  let registro = manga;
+/** @param {string} texto @returns {string} "1.150", como o app escreve mil cento e cinquenta, vira "1150"; "12.5" continua doze e meio */
+function semPontoDeMilhar(texto) {
+  return /^[~≈]?\s*\d{1,3}(?:\.\d{3})+(?:,\d+)?\s*\+?$/.test(texto.trim()) ? texto.replaceAll(".", "") : texto;
+}
 
-  function preencherTotal() {
-    total.value = registro.totaisParaCalculo?.[unidade.value]?.total ?? "";
+/**
+ * Confere o que foi digitado em Editar e separa só o que mudou. O que a pessoa não tocou fica de fora e, assim, continua idêntico
+ * na coleção, mesmo escrito de um jeito que a janela não usaria.
+ * @param {Record<string, string>} antes campos ao abrir @param {Record<string, string>} agora
+ * @returns {{mudancas: Record<string, any>, alterados: string[], campo?: string, motivo?: string}}
+ *   `mudancas` vai para aplicarEdicao; com `motivo`, nada pode ser salvo, e `campo` é onde corrigir
+ */
+function lerEdicao(antes, agora) {
+  // A data de conclusão só aparece com a obra em "Lido".
+  const alterados = Object.keys(rotulosDaEdicao).filter((campo) => agora[campo].trim() !== antes[campo].trim()
+    && (campo !== "conclusao" || agora.situacao === "Já li"));
+  const mudou = (campo) => alterados.includes(campo);
+  const recusar = (campo, motivo) => ({ mudancas: {}, alterados: [], campo, motivo });
+  /** @type {Record<string, any>} */
+  const mudancas = {};
+
+  const porVolume = agora.unidade === "volume";
+  const valor = semPontoDeMilhar(agora.valor).trim().replace(",", ".");
+  if (mudou("valor") || mudou("unidade")) {
+    if (valor && !progressoValido(agora.unidade, valor)) {
+      return recusar("valor", porVolume ? "Informe um volume inteiro maior que zero." : "Informe um capítulo maior que zero, como 12 ou 12,5.");
+    }
+    if (!valor && antes.valor && mudou("unidade")) {
+      return recusar("valor", porVolume ? "Informe o último volume lido ou volte a contar por capítulo." : "Informe o último capítulo lido ou volte a contar por volume.");
+    }
+    // Em branco, na mesma unidade, tira o progresso.
+    if (valor || antes.valor) mudancas.progresso = valor ? { unidade: agora.unidade, valor } : null;
   }
-
-  function preencherUnidade() {
-    const progresso = registro.progresso;
-    valor.value = progresso?.unidade === unidade.value ? progresso.valor.replace(".", ",") : "";
-    preencherTotal();
-    valor.removeAttribute("aria-invalid");
-    total.removeAttribute("aria-invalid");
+  if (mudou("situacao")) mudancas.situacao = agora.situacao;
+  for (const campo of ["inicio", "conclusao"]) {
+    if (!mudou(campo)) continue;
+    const data = dataIso(agora[campo]);
+    if (agora[campo] && !data) return recusar(campo, `Confira a ${rotulosDaEdicao[campo].toLowerCase()}.`);
+    mudancas[campo] = data || null;
   }
+  for (const campo of ["titulo", "generos", "publicacao"]) if (mudou(campo)) mudancas[campo] = agora[campo].trim();
+  for (const campo of ["volumes", "capitulos"]) if (mudou(campo)) mudancas[campo] = semPontoDeMilhar(agora[campo]).trim();
+  if (mudancas.titulo === "") return recusar("titulo", "Informe um título que não esteja vazio.");
+  if (mudou("tempo")) {
+    mudancas.tempo = lerTempoDigitado(agora.tempo);
+    if (mudancas.tempo === null) return recusar("tempo", "Informe o tempo em horas, como 20, 2,5 ou 18–22, com o número menor primeiro.");
+  }
+  for (const [campo, unidade] of [["totalVolumes", "volume"], ["totalCapitulos", "capitulo"]]) {
+    if (!mudou(campo)) continue;
+    const total = inteiroPositivo(semPontoDeMilhar(agora[campo]));
+    if (agora[campo].trim() && total === null) return recusar(campo, "Informe um total inteiro maior que zero ou deixe em branco.");
+    mudancas.totais = { ...mudancas.totais, [unidade]: total };
+  }
+  return { mudancas, alterados };
+}
 
-  unidade.value = registro.progresso?.unidade ?? "capitulo";
-  atual.textContent = rotuloRegistroProgresso(registro.progresso);
-  preencherUnidade();
-  unidade.addEventListener("change", preencherUnidade);
-  // Sem isto, Enter neste campo acionaria o primeiro botão do formulário, "Salvar progresso".
-  total.addEventListener("keydown", (evento) => {
-    if (evento.key !== "Enter") return;
-    evento.preventDefault();
-    formulario.requestSubmit(formulario.querySelector("[value=total]"));
+/** @param {Record<string, any>} obra salva, que será alterada @param {Record<string, any>} mudancas de lerEdicao */
+function aplicarEdicao(obra, mudancas) {
+  const { progresso, situacao, titulo, totais = {} } = mudancas;
+  if (progresso) obra.progresso = { ...obra.progresso, ...progresso };
+  else if (progresso === null) delete obra.progresso;
+  if (situacao) {
+    // Fora de "Lido", a data guardada por "Terminei" é de uma leitura anterior.
+    if (situacaoAtual(obra) !== "Já li") delete obra.conclusaoPessoal;
+    obra.situacaoPessoal = situacao;
+  }
+  if (Object.hasOwn(mudancas, "inicio")) obra.inicioPessoal = mudancas.inicio;
+  if (Object.hasOwn(mudancas, "conclusao")) obra.conclusaoPessoal = mudancas.conclusao;
+  if (titulo) trocarTitulo(obra, titulo);
+  for (const campo of ["generos", "publicacao", "volumes", "capitulos", "tempo"]) {
+    if (Object.hasOwn(mudancas, campo)) obra[campo] = mudancas[campo];
+  }
+  for (const [unidade, total] of Object.entries(totais)) definirTotalManual(obra, unidade, total);
+  // Por último, porque a decisão depende do progresso e do total manual.
+  for (const unidade of unidadesProgresso) if (Object.hasOwn(mudancas, campoDaUnidade(unidade))) valerNumeroDigitado(obra, unidade);
+}
+
+/** @param {Record<string, any>} obra @param {string} titulo */
+function trocarTitulo(obra, titulo) {
+  const capaDoApp = capaPublicadaDoApp(obra.titulo);
+  // Com outro título, a capa que vem com o app deixaria de ser achada.
+  if (!urlCapaPublicada(obra.capa) && capaDoApp && !localizarCapa(titulo)?.arquivo) aplicarCapaEscolhida(obra, capaDoApp);
+  obra.titulo = titulo;
+  // As contagens foram consultadas pelo título antigo; sem elas, a obra volta para a fila da conferência.
+  delete obra.conferencia;
+}
+
+/**
+ * @param {Record<string, any>} atual obra salva @param {Record<string, string>} aoAbrir valoresParaEditar de quando a janela abriu
+ * @param {Record<string, any>} mudancas @param {string[]} alterados os dois de lerEdicao
+ * @returns {string | undefined} primeiro campo que outra aba mudou e que esta edição apagaria
+ */
+function campoEmConflito(atual, aoAbrir, mudancas, alterados) {
+  const gravado = valoresParaEditar(atual);
+  const editada = structuredClone(atual);
+  aplicarEdicao(editada, mudancas);
+  const depois = valoresParaEditar(editada);
+  // O número não vale sem a unidade, nem a data de conclusão sem a situação.
+  const juntos = { valor: ["valor", "unidade"], unidade: ["valor", "unidade"], conclusao: ["situacao", "conclusao"] };
+  return alterados.flatMap((campo) => juntos[campo] ?? [campo])
+    .find((campo) => gravado[campo] !== aoAbrir[campo] && !(alterados.includes(campo) && gravado[campo] === depois[campo]));
+}
+
+/**
+ * Minutos por capítulo que os campos de Editar dão. Se só os capítulos mudaram, sugere o tempo que mantém o ritmo de antes.
+ * @param {Record<string, string>} antes campos ao abrir @param {Record<string, string>} agora
+ * @param {boolean} sugerir falso quando a própria pessoa já escreveu o tempo
+ * @returns {{texto: string, sugestao: string}} vazios quando não há o que dizer
+ */
+function descreverRitmo(antes, agora, sugerir) {
+  const ler = ({ tempo, capitulos }) => {
+    const faixa = lerFaixaDeHoras(lerTempoDigitado(tempo) ?? "");
+    const quantidade = capitulosDaColecao({ capitulos: semPontoDeMilhar(capitulos) });
+    return faixa?.maximo && quantidade ? { ...faixa, quantidade } : null;
+  };
+  const escrever = ({ minimo, maximo, quantidade }) => faixaDeTempo(minimo * 60 / quantidade, maximo * 60 / quantidade);
+  const [base, atual] = [ler(antes), ler(agora)];
+  if (!atual) return { texto: "", sugestao: "" };
+  const vezes = base && atual.quantidade / base.quantidade;
+  const proporcional = vezes === 1 ? antes.tempo : vezes ? escreverHoras(base.minimo * vezes, base.maximo * vezes) : "";
+  const sugestao = sugerir && proporcional !== agora.tempo ? proporcional : "";
+  const estranho = motivoParaRevisarTempo({ tempo: lerTempoDigitado(agora.tempo), capitulos: semPontoDeMilhar(agora.capitulos) });
+  return {
+    texto: `Dá ${escrever(atual)} por capítulo${sugestao ? `; antes, ${escrever(base)}` : ""}.${estranho ? " O esperado é de 1 a 60 min." : ""}`,
+    sugestao,
+  };
+}
+
+/** @param {number} minimo @param {number} maximo @returns {string} horas arredondadas para o campo de Editar, como "2,5" ou "31–38" */
+function escreverHoras(minimo, maximo) {
+  const casas = maximo >= 10 ? 0 : maximo >= 1 ? 1 : 2;
+  const [de, ate] = [minimo, maximo].map((horas) => horas.toLocaleString("pt-BR", { maximumFractionDigits: casas, useGrouping: false }));
+  return de === ate ? ate : `${de}–${ate}`;
+}
+
+/** @param {Record<string, any>} obra @returns {string} totais das contas que não são os números dos campos; vazio quando são os mesmos */
+function descreverTotaisEmUso(obra) {
+  const outros = ["volume", "capitulo"].flatMap((unidade) => {
+    const total = totalParaCalculo(obra, unidade);
+    if (total === null || total === inteiroPositivo(obra[campoDaUnidade(unidade)])) return [];
+    return [{ texto: contarUnidades(total, unidade), manual: !!obra.totaisParaCalculo?.[unidade] }];
   });
+  const listar = (manual) => outros.filter((total) => total.manual === manual).map(({ texto }) => texto).join(" e ");
+  const [conferidos, manuais] = [listar(false), listar(true)];
+  return [
+    conferidos && `As contas usam ${conferidos}, da conferência. Se você mudar o número aqui, vale o seu.`,
+    manuais && `As contas usam ${manuais}, de Mais opções.`,
+  ].filter(Boolean).join(" ");
+}
+
+/** Janela Editar: a leitura e os dados da obra, com um só salvar. Nada é gravado antes dele. */
+function configurarEdicao() {
+  const dialogo = document.querySelector("#dialog-editar");
+  const formulario = document.querySelector("#form-editar");
+  const cabecalho = document.querySelector("#titulo-editar");
+  const totaisEmUso = document.querySelector("#totais-em-uso");
+  const ritmo = document.querySelector("#ritmo-editar");
+  const manterRitmo = document.querySelector("#manter-ritmo");
+  const maisOpcoes = document.querySelector("#mais-opcoes");
+  const erroEditar = document.querySelector("#erro-editar");
+  const campos = formulario.elements;
+  const nomes = Object.keys(rotulosDaEdicao);
+  const lerCampos = () => Object.fromEntries(nomes.map((nome) => [nome, campos[nome].value]));
+  let idDaObra = "";
+  let nosDetalhes = false;
+  /** O que a obra salva tinha ao abrir e o mesmo relido dos campos, que tiram, por exemplo, uma quebra de linha da planilha. */
+  let [aoAbrir, mostrado] = [{}, {}];
+  /** Tempo que o app pôs no campo; outro valor ali é da pessoa. */
+  let tempoDoApp = "";
+  let fechadaEm = -1000;
+
+  for (const situacao of situacoesLeitura) campos.situacao.add(new Option(rotuloDaSituacao(situacao), situacao));
+
+  /** Atualiza o que depende dos campos. */
+  function atualizar() {
+    campos.conclusao.closest("label").hidden = campos.situacao.value !== "Já li";
+    const { texto, sugestao } = descreverRitmo(mostrado, lerCampos(), campos.tempo.value === tempoDoApp);
+    ritmo.textContent = texto;
+    manterRitmo.hidden = !sugestao;
+    manterRitmo.dataset.tempo = sugestao;
+    manterRitmo.textContent = `Manter o ritmo: ${sugestao} h`;
+  }
+
+  function limparErro() {
+    for (const nome of nomes) campos[nome].removeAttribute("aria-invalid");
+    erroEditar.textContent = "";
+  }
+
+  /** @param {string} nome campo a corrigir @param {string} motivo */
+  function recusar(nome, motivo) {
+    limparErro();
+    if (maisOpcoes.contains(campos[nome])) maisOpcoes.open = true;
+    campos[nome].setAttribute("aria-invalid", "true");
+    erroEditar.textContent = motivo;
+    campos[nome].focus();
+  }
+
+  function fechar() {
+    fechadaEm = performance.now();
+    dialogo.close();
+  }
+
+  /** @param {Record<string, any>} antes @param {Record<string, any>} obra já gravada @returns {string} com o que saiu junto, para ninguém perder algo sem notar */
+  function descreverSalvamento(antes, obra) {
+    const outroTitulo = antes.titulo !== obra.titulo;
+    return [
+      "Alterações salvas.",
+      antes.progresso && !obra.progresso && "O progresso foi retirado.",
+      outroTitulo && conferidor.ligada() && "A conferência será refeita.",
+      outroTitulo && !conferidor.ligada() && antes.conferencia && "A conferência do título antigo saiu.",
+    ].filter(Boolean).join(" ");
+  }
+
   formulario.addEventListener("input", () => {
-    valor.removeAttribute("aria-invalid");
-    total.removeAttribute("aria-invalid");
-    aviso.textContent = "";
+    limparErro();
+    atualizar();
   });
+  campos.unidade.addEventListener("change", () => {
+    // O capítulo 58 não é o volume 58: o número registrado só serve para a unidade dele.
+    if (campos.unidade.value !== mostrado.unidade) {
+      if (campos.valor.value === mostrado.valor) campos.valor.value = "";
+    } else if (!campos.valor.value) campos.valor.value = mostrado.valor;
+  });
+  manterRitmo.addEventListener("click", () => {
+    tempoDoApp = manterRitmo.dataset.tempo;
+    campos.tempo.value = tempoDoApp;
+    limparErro();
+    atualizar();
+    campos.tempo.focus();
+  });
+  document.querySelector("#cancelar-edicao").addEventListener("click", fechar);
+  // O segundo clique de um clique duplo em "Salvar alterações" cairia no que está atrás da janela, como um "+1".
+  document.addEventListener("click", (evento) => {
+    if (Math.abs(evento.timeStamp - fechadaEm) >= 500) return;
+    evento.preventDefault();
+    evento.stopPropagation();
+  }, true);
+
   formulario.addEventListener("submit", (evento) => {
     evento.preventDefault();
-    const salvarTotal = evento.submitter?.value === "total";
-    let novoTotal;
-    let novoProgresso;
-    if (salvarTotal) {
-      novoTotal = inteiroPositivo(total.value);
-      if (!total.validity.valid || (total.value && novoTotal === null)) {
-        total.setAttribute("aria-invalid", "true");
-        aviso.textContent = "Informe um total inteiro maior que zero ou deixe em branco para usar o total conferido ou o da coleção.";
-        return;
-      }
-    } else {
-      const entrada = valor.value.trim().replace(",", ".");
-      if (!progressoValido(unidade.value, entrada)) {
-        valor.setAttribute("aria-invalid", "true");
-        aviso.textContent = unidade.value === "volume"
-          ? "Informe um volume inteiro maior que zero."
-          : "Informe um capítulo maior que zero, como 12 ou 12,5.";
-        return;
-      }
-      novoProgresso = { unidade: unidade.value, valor: entrada };
-    }
-
-    try {
-      const colecao = lerColecaoSalva();
-      const obra = colecao?.mangas.find((item) => item.id === manga.id);
-      if (!obra) {
-        aviso.textContent = "Esta obra não está mais na coleção salva. Reabra a página antes de editar.";
-        return;
-      }
-      if (salvarTotal) definirTotalManual(obra, unidade.value, novoTotal);
-      else obra.progresso = novoProgresso;
-      colecaoSalva = gravarColecao(colecao);
-      registro = obra;
-    } catch {
-      aviso.textContent = "Não foi possível salvar. Os dados anteriores não foram alterados.";
+    if (!dialogo.open) return;
+    // Uma data pela metade chega vazia: sem isto, ela apagaria a que está salva. Uma data estranha que já estava lá não impede as outras mudanças.
+    const recusada = ["inicio", "conclusao"].find((nome) => {
+      const { validity, value } = campos[nome];
+      return !campos[nome].closest("[hidden]") && (validity.badInput || (!validity.valid && value !== mostrado[nome]));
+    });
+    if (recusada) {
+      recusar(recusada, `Confira a ${rotulosDaEdicao[recusada].toLowerCase()}: complete dia, mês e ano ou apague o campo.`);
       return;
     }
-
-    if (salvarTotal) preencherTotal();
-    else valor.value = registro.progresso.valor.replace(".", ",");
-    atual.textContent = rotuloRegistroProgresso(registro.progresso);
-    atualizarObraVisivel(registro);
-    atualizarTotaisNosDetalhes(registro);
-    // Um "Desfazer" anterior já não vale para este progresso.
-    detalhesObra.querySelector("[data-estado-detalhes]").textContent = "";
-    aviso.textContent = salvarTotal
-      ? (novoTotal ? "Total para cálculo salvo." : "Total manual removido.")
-      : "Progresso salvo.";
+    const { mudancas, alterados, campo, motivo } = lerEdicao(mostrado, lerCampos());
+    if (motivo) {
+      recusar(campo, motivo);
+      return;
+    }
+    if (!Object.keys(mudancas).length) {
+      fechar();
+      return;
+    }
+    let antes;
+    let obra;
+    try {
+      if (!podeGerenciarColecao()) throw new Error("Há uma importação em andamento. Conclua ou cancele antes de salvar.");
+      obra = editarObraSalva(idDaObra, (atual) => {
+        const conflito = campoEmConflito(atual, aoAbrir, mudancas, alterados);
+        if (conflito) throw new Error(`“${rotulosDaEdicao[conflito]}” mudou em outra aba. Nada foi salvo. Cancele e abra Editar de novo para ver o valor atual.`);
+        antes = structuredClone(atual);
+        aplicarEdicao(atual, mudancas);
+      });
+    } catch (falha) {
+      erroEditar.textContent = falha.message;
+      return;
+    }
+    fechar();
+    mostrarMudanca(obra, nosDetalhes, descreverSalvamento(antes, obra), () => criarDesfazerEdicao(obra, antes), "[data-editar]");
   });
-  return formulario;
+
+  return {
+    /** @param {string} id @param {HTMLElement} botao de um cartão ou dos detalhes, para onde a pessoa volta */
+    abrir(id, botao) {
+      if (!podeGerenciarColecao()) return;
+      let obra;
+      try {
+        obra = lerColecaoSalva()?.mangas.find((manga) => manga.id === id);
+        if (!obra) throw new Error("Esta obra não está mais na coleção salva.");
+      } catch (falha) {
+        avisarNoLugar(botao, mensagemDeValidacaoDaColecao(falha));
+        return;
+      }
+      idDaObra = id;
+      nosDetalhes = detalhesObra.contains(botao);
+      aoAbrir = valoresParaEditar(obra);
+      for (const nome of nomes) campos[nome].value = aoAbrir[nome];
+      mostrado = lerCampos();
+      tempoDoApp = mostrado.tempo;
+      cabecalho.textContent = `Editar ${obra.titulo}`;
+      totaisEmUso.textContent = descreverTotaisEmUso(obra);
+      maisOpcoes.open = !!(mostrado.totalVolumes || mostrado.totalCapitulos);
+      limparErro();
+      atualizar();
+      dialogo.showModal();
+      dialogo.scrollTop = 0;
+      campos.valor.focus();
+      campos.valor.select();
+    },
+    /**
+     * Quando a tela estreita, os detalhes passam do painel para uma janela, que cobriria esta. Ela volta para a frente, com o
+     * cursor no mesmo campo.
+     * @param {() => void} abrirOutra
+     */
+    continuarNaFrente(abrirOutra) {
+      const emUso = document.activeElement;
+      const rolagem = dialogo.scrollTop;
+      abrirOutra();
+      if (!dialogo.open) return;
+      dialogo.close();
+      dialogo.showModal();
+      emUso.focus({ preventScroll: true });
+      dialogo.scrollTop = rolagem;
+    },
+  };
 }
 
 /**
@@ -2442,11 +2691,6 @@ function progressoValido(unidade, valor) {
   if (!unidadesProgresso.includes(unidade) || typeof valor !== "string") return false;
   const formato = unidade === "volume" ? /^\d+$/ : /^\d+(\.\d+)?$/;
   return formato.test(valor) && Number(valor) > 0 && Number(valor) <= Number.MAX_SAFE_INTEGER;
-}
-
-function rotuloRegistroProgresso(progresso) {
-  if (!progresso) return "Não registrado";
-  return `${progresso.unidade === "capitulo" ? "Capítulo" : "Volume"} ${progresso.valor.replace(".", ",")} registrado`;
 }
 
 /**
@@ -2520,7 +2764,7 @@ function contarUnidades(quantidade, unidade) {
 /**
  * @typedef {object} DadosDeProgresso
  * @property {number | null} total total exato da unidade registrada
- * @property {number | null} faltam unidades restantes; nulo sem total exato ou com progresso acima dele
+ * @property {number | null} faltam unidades restantes; nulo sem total exato, com progresso acima dele ou em obra lida antes do fim
  * @property {{minimo: number, maximo: number} | null} faixa horas até o total em uso, se ainda houver o que ler
  * @property {number | null} percentual
  * @property {string} registro
@@ -2556,8 +2800,10 @@ function dadosDeProgresso(manga) {
   }
 
   const faltam = total - lido;
-  dados.faltam = faltam;
   dados.percentual = 100 * lido / total;
+  // Quem deu a obra por lida antes do fim não tem mais o que ler.
+  if (faltam > 0 && situacaoAtual(manga) === "Já li") return dados;
+  dados.faltam = faltam;
   if (faltam > 0) {
     const escopo = publicado ? (faltam === 1 ? " publicado" : " publicados") : "";
     dados.restante = (faltam === 1 ? "Falta " : "Faltam ") + contarUnidades(faltam, progresso.unidade) + escopo + ".";
@@ -2625,17 +2871,21 @@ function faixaDeTempo(minimo, maximo) {
   return escrever(de) + " a " + escrever(ate);
 }
 
-function mostrarRestante(manga, indicadores) {
+/** Escreve nos detalhes o progresso, antes dos botões, e o que falta ler, depois deles. @param {Record<string, any>} manga a obra aberta */
+function mostrarRestante(manga) {
   const dados = dadosDeProgresso(manga);
-  const leitura = criarTexto("p", dados.registro || "Progresso não registrado.");
-  indicadores.leitura.replaceChildren(leitura);
+  const leitura = detalhesObra.querySelector(".restante-leitura");
+  leitura.replaceChildren(criarTexto("p", dados.registro || "Progresso não registrado."));
   const barra = barraProgresso(dados.percentual);
-  if (barra) indicadores.leitura.append(criarTexto("p", barra.getAttribute("aria-label")), barra);
-  if (dados.restante) {
-    indicadores.leitura.append(criarTextoComMarca("p", dados.restante, marcaDaContagem(manga, manga.progresso.unidade)));
-  }
-  indicadores.tempo.replaceChildren(criarTextoComMarca("span", dados.tempo, dados.motivoRevisao && "a revisar"));
-  if (dados.motivoRevisao) indicadores.tempo.append(criarTexto("span", dados.motivoRevisao, "motivo-marca"));
+  if (barra) leitura.append(criarTexto("p", barra.getAttribute("aria-label")), barra);
+  const falta = detalhesObra.querySelector(".falta-ler");
+  falta.replaceChildren();
+  if (dados.restante) falta.append(criarTextoComMarca("p", dados.restante, marcaDaContagem(manga, manga.progresso.unidade)));
+  if (!dados.tempo) return;
+  const tempo = criarTextoComMarca("p", dados.tempo, dados.motivoRevisao && "a revisar");
+  tempo.className = "tempo-restante";
+  if (dados.motivoRevisao) tempo.append(criarTexto("span", `${dados.motivoRevisao} Se algo estiver errado, corrija em Editar.`, "motivo-marca"));
+  falta.append(tempo);
 }
 
 function barraProgresso(percentual) {

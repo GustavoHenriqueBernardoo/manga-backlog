@@ -44,12 +44,12 @@ function constanteDoApp(nome) {
 }
 
 // O app.js depende da página; por isso só as declarações são carregadas, sem executar o início do app.
-const constantes = ["publicacoes", "unidadesProgresso", "situacoesLeitura", "rotulosDeLeitura", "formatoBackup", "camposDaLeitura"].map(constanteDoApp);
+const constantes = ["publicacoes", "unidadesProgresso", "situacoesLeitura", "rotulosDeLeitura", "formatoBackup", "camposDaLeitura", "rotulosDaEdicao"].map(constanteDoApp);
 const funcoes = codigoApp.match(/^(?:async )?function \w+\([\s\S]*?^}/gm) ?? [];
 
 /** @returns {Record<string, any>} ambiente novo, com os dois arquivos carregados em separado, como na página */
 function carregarApp() {
-  const contexto = createContext({ crypto, performance, ultimoToque: 0, abertosEm: 0 });
+  const contexto = createContext({ crypto, performance, structuredClone, ultimoToque: 0, abertosEm: 0 });
   runInContext(codigoContagens, contexto);
   runInContext([...constantes, ...funcoes].join("\n"), contexto);
   return contexto;
@@ -340,15 +340,14 @@ function abrirObra(obra, nosDetalhes = false) {
     /** @param {string} texto @param {number} [espera] */
     tocar: (texto, espera = 1000) => clicar(tela.passos.find((passo) => passo.texto === texto), espera),
     desfazer: (espera = 1000) => clicar(tela.desfazer, espera),
-    /** Muda a situação pela lista "Minha leitura". @param {string} situacao @param {Obra} [naTela] obra mostrada, se outra aba já mudou a salva */
+    /** Muda a situação em Editar. @param {string} situacao @param {Obra} [naTela] obra mostrada, se outra aba já mudou a salva */
     escolher: (situacao, naTela = tela.salva.mangas[0]) => {
-      /** @type {Record<string, any>} */
-      const criados = {};
-      const criarElemento = () => ({ setAttribute() {}, append() {}, add() {}, addEventListener(/** @type {string} */ tipo, /** @type {Function} */ acao) { Object.assign(this, { [tipo]: acao }); } });
-      Object.assign(pagina, { document: { createElement: (/** @type {string} */ tag) => (criados[tag] = criarElemento()) }, Option: class {} });
-      pagina.criarEditorLeitura(naTela);
-      criados.select.value = situacao;
-      criados.form.submit({ preventDefault() {} });
+      const antes = pagina.valoresParaEditar(naTela);
+      const { mudancas, alterados } = pagina.lerEdicao(antes, { ...antes, situacao });
+      pagina.editarObraSalva("a", (/** @type {Obra} */ obra) => {
+        assert.equal(pagina.campoEmConflito(obra, antes, mudancas, alterados), undefined);
+        pagina.aplicarEdicao(obra, mudancas);
+      });
     },
   };
 }
@@ -445,7 +444,7 @@ test("um toque dado antes de o botão aparecer não vale para ele", async (t) =>
   await t.test("segundo toque de quem abriu os detalhes de uma obra em leitura", () => {
     const { pagina, atual, tocar } = abrirObra(porVolume("2"), true);
     Object.assign(pagina, { titulos: { children: [] }, renderizarDetalhes() {}, posicionarDetalhes() {} });
-    pagina.abrirDetalhes(atual(), { closest: () => null });
+    pagina.abrirDetalhes(atual(), { closest: () => null, getBoundingClientRect: () => ({ top: 0 }) });
     tocar("+1 volume", 499);
     assert.equal(atual().progresso?.valor, "2");
     tocar("+1 volume", 1);
@@ -543,8 +542,8 @@ test("Desfazer não apaga o que mudou depois nem o que não é da leitura", asyn
 test("um botão de tela desatualizada não grava por cima", async (t) => {
   /** @type {[string, Obra, Obra, string][]} botão, obra na tela, obra já salva por outra aba e aviso */
   const casos = [
-    ["+1 volume", porVolume("2"), porVolume("5"), "O progresso mudou. Abra o editor para atualizar."],
-    ["+1 capítulo", { titulo: "Ensaio", situacao: "Lendo" }, porVolume("5"), "O progresso mudou. Abra o editor para atualizar."],
+    ["+1 volume", porVolume("2"), porVolume("5"), "O progresso mudou. Abra Editar para ver o atual."],
+    ["+1 capítulo", { titulo: "Ensaio", situacao: "Lendo" }, porVolume("5"), "O progresso mudou. Abra Editar para ver o atual."],
     ["+1 volume", porVolume("2"), porVolume("2", { totaisParaCalculo: { volume: manual(2) } }), "O progresso já alcançou o total informado."],
     ["Terminei", porVolume("12"), porVolume("12", { situacaoPessoal: "Próximos" }), "A situação mudou em outra aba. Reabra a página para atualizar."],
     ["Começar a ler", porVolume("2", { situacao: "Próximos" }), porVolume("2", { situacao: "Já li" }), "A situação mudou em outra aba. Reabra a página para atualizar."],
@@ -572,8 +571,8 @@ test("a conclusão de \"Terminei\" só vale com a obra em Lido", () => {
   assert.equal(app.dataConclusao({ ...obra, conclusaoPessoal: "2026-12-23", situacaoPessoal: "Lendo" }), "2020-02-01");
 });
 
-test("a data de \"Terminei\" não volta numa conclusão marcada depois pela lista", async (t) => {
-  await t.test("terminou, voltou a ler e marcou Lido pela lista", () => {
+test("a data de \"Terminei\" não volta numa conclusão marcada depois em Editar", async (t) => {
+  await t.test("terminou, voltou a ler e marcou Lido em Editar", () => {
     const { pagina, atual, tocar, escolher } = abrirObra(porVolume("12"));
     tocar("Terminei");
     assert.equal(pagina.dataConclusao(atual()), pagina.dataDeHoje());
@@ -599,15 +598,34 @@ test("a data de conclusão passa pelo backup, e um valor estragado é recusado",
   assert.throws(() => lerCom(20261223), /dados de leitura inválidos/);
 });
 
-test("o cartão tem editor de progresso, menos o da obra recém-terminada", () => {
+test("todo cartão tem Editar, também o da obra recém-terminada", () => {
   const pagina = carregarApp();
   const criarElemento = () => ({ dataset: {}, itens: /** @type {any[]} */ ([]), setAttribute() {}, append(/** @type {any[]} */ ...itens) { this.itens.push(...itens); } });
   Object.assign(pagina, {
-    document: { createElement: criarElemento }, preencherCartao() {}, miniaturaDaObra() {}, criarBotao: (/** @type {string} */ texto) => ({ texto }),
+    document: { createElement: criarElemento }, preencherCartao() {}, miniaturaDaObra() {}, criarBotao: (/** @type {string} */ texto) => ({ ...criarElemento(), texto }),
   });
   const botoes = (/** @type {Obra} */ obra) => pagina.criarCartaoLeitura(obra).itens[2].itens.map((/** @type {any} */ botao) => botao.texto).join();
-  assert.equal(botoes(porVolume("2")), "Editar progresso");
-  assert.equal(botoes(porVolume("12", { situacaoPessoal: "Já li" })), "");
+  assert.equal(botoes(porVolume("2")), "Editar");
+  assert.equal(botoes(porVolume("12", { situacaoPessoal: "Já li" })), "Editar");
+});
+
+test("um toque duplo em \"Terminei\" não abre Editar, que surge no mesmo lugar", () => {
+  const pagina = carregarApp();
+  let relogio = 10_000;
+  /** @type {string[]} */
+  const aberturas = [];
+  Object.assign(pagina, {
+    performance: { now: () => relogio }, janelaEditar: { abrir: (/** @type {string} */ id) => aberturas.push(id) },
+    criarBotao: (/** @type {string} */ _texto, /** @type {Function} */ acao) => ({ acao, dataset: {}, setAttribute() {} }),
+  });
+  const tocar = (/** @type {any} */ botao, /** @type {number} */ espera) => botao.acao({ currentTarget: botao, timeStamp: relogio += espera });
+  tocar(pagina.criarBotaoDePasso("terminar", "Terminei", () => {}, ""), 1000);
+  const editar = pagina.criarBotaoEditar({ id: "a", titulo: "Ensaio" });
+  tocar(editar, 150);
+  tocar(editar, 499);
+  assert.deepEqual(aberturas, []);
+  tocar(editar, 500);
+  assert.deepEqual(aberturas, ["a"], "Um toque de propósito abre.");
 });
 
 /**
@@ -657,6 +675,53 @@ test("um passo no cartão não tira nenhum outro do lugar", () => {
   const antes = [...cartoes()];
   pagina.atualizarObraVisivel({ ...naoComecada, situacaoPessoal: "Prioridade" });
   assert.ok(antes.length === 3 && cartoes().every((cartao, indice) => cartao === antes[indice]), "Mudar uma obra fora da leitura também não mexe neles.");
+});
+
+test("CA-28: um título novo pede outra conferência; as outras mudanças só atualizam a contagem", () => {
+  const a = porVolume("2", { id: "a" });
+  const { pagina } = abrirListas([a]);
+  /** @type {string[]} */
+  const pedidos = [];
+  pagina.conferidor = { atualizar: () => pedidos.push("atualizar"), refazer: (/** @type {string} */ id) => pedidos.push(`refazer ${id}`) };
+  pagina.atualizarObraVisivel({ ...a, tempo: "10 h" });
+  pagina.atualizarObraVisivel({ ...a, tempo: "10 h", titulo: "Outro" });
+  pagina.atualizarObraVisivel({ ...a, titulo: "Outro" });
+  assert.deepEqual(pedidos, ["atualizar", "refazer a", "atualizar"]);
+});
+
+test("CA-26: depois de salvar, o aviso e o foco ficam no lugar de onde a pessoa saiu", async (t) => {
+  /** @param {boolean} nosDetalhes @param {boolean} [comEditar] */
+  const mostrar = (nosDetalhes, comEditar = true) => {
+    const pagina = carregarApp();
+    /** @type {{aviso: string, extra: any[], foco: string, peloCartao: boolean | null, redesenhos: number}} */
+    const tela = { aviso: "", extra: [], foco: "", peloCartao: null, redesenhos: 0 };
+    const estado = { append: (/** @type {any[]} */ ...itens) => { tela.extra = itens; }, set textContent(/** @type {string} */ texto) { tela.aviso = texto; } };
+    const lugar = { dataset: { id: "a" }, querySelector: (/** @type {string} */ seletor) => {
+      if (/estado/.test(seletor)) return estado;
+      return seletor === "[data-editar]" && !comEditar ? null : { focus: () => { tela.foco = seletor; } };
+    } };
+    Object.assign(pagina, {
+      obraAberta: nosDetalhes ? { id: "a" } : null, detalhesObra: lugar, leiturasAtuais: { children: nosDetalhes ? [] : [lugar] }, mensagemLeitura: {},
+      atualizarObraVisivel: (/** @type {Obra} */ _obra, /** @type {boolean} */ peloCartao) => { tela.peloCartao = peloCartao; }, renderizarDetalhes: () => { tela.redesenhos += 1; },
+    });
+    pagina.mostrarMudanca(porVolume("2", { id: "a", titulo: "Novo" }), nosDetalhes, "Alterações salvas. O app vai conferir de novo.", () => "voltar", "[data-editar]");
+    return { ...tela, noCatalogo: pagina.mensagemLeitura.textContent };
+  };
+  await t.test("no cartão", () => {
+    assert.deepEqual(mostrar(false), { aviso: "Alterações salvas. O app vai conferir de novo.", extra: [" ", "voltar"], foco: "[data-editar]", peloCartao: true, redesenhos: 0, noCatalogo: "" });
+  });
+  await t.test("nos detalhes, também com um resumo no catálogo", () => {
+    assert.deepEqual(mostrar(true), { aviso: "Alterações salvas. O app vai conferir de novo.", extra: [" ", "voltar"], foco: "[data-editar]", peloCartao: false, redesenhos: 1, noCatalogo: "Alterações salvas: Novo." });
+  });
+  await t.test("se o botão não existe mais, o foco vai para o título", () => {
+    assert.equal(mostrar(true, false).foco, "h2");
+  });
+  await t.test("com os detalhes já fechados, resta o resumo no catálogo", () => {
+    const pagina = carregarApp();
+    Object.assign(pagina, { obraAberta: null, detalhesObra: { querySelector: () => null }, mensagemLeitura: {}, atualizarObraVisivel() {} });
+    pagina.mostrarMudanca(porVolume("2", { id: "a" }), true, "Alterações salvas.", () => assert.fail("Não há onde pôr o Desfazer."));
+    assert.equal(pagina.mensagemLeitura.textContent, "Alterações salvas: Ensaio.");
+  });
 });
 
 /**
@@ -806,12 +871,69 @@ test("detalhes abertos fora do catálogo ficam em janela também no computador",
       const pagina = carregarApp();
       const criarLugar = () => ({ hidden: true, open: false, conteudo: null, append(/** @type {any} */ item) { this.conteudo = item; }, showModal() { this.open = true; }, close() { this.open = false; } });
       const [detalhesDesktop, detalhesCelular, detalhesObra] = [criarLugar(), criarLugar(), { querySelector: () => ({ focus() {} }) }];
-      Object.assign(pagina, { telaCompacta: { matches: compacta }, titulos: { children: [] }, renderizarDetalhes() {}, detalhesDesktop, detalhesCelular, detalhesObra });
-      pagina.abrirDetalhes({}, { closest: (/** @type {string} */ seletor) => (seletor === lugar ? {} : null) });
+      Object.assign(pagina, { telaCompacta: { matches: compacta }, titulos: { children: [] }, renderizarDetalhes() {}, detalhesDesktop, detalhesCelular, detalhesObra, janelaEditar: { continuarNaFrente: (/** @type {() => void} */ abrir) => abrir() } });
+      pagina.abrirDetalhes({}, { closest: (/** @type {string} */ seletor) => (seletor === lugar ? {} : null), getBoundingClientRect: () => ({ top: 0 }) });
       assert.deepEqual([detalhesCelular.open, detalhesDesktop.hidden], [janela, janela]);
       assert.equal((janela ? detalhesCelular : detalhesDesktop).conteudo, detalhesObra);
     });
   }
+});
+
+test("CA-32: a capa usada fica na mesma altura da tela ao abrir e ao fechar os detalhes ao lado", async (t) => {
+  /**
+   * Página com uma capa na linha de cima quando os detalhes estão fechados e mais embaixo quando estão ao lado.
+   * @param {number} [fim] até onde a página rola com os detalhes ao lado
+   */
+  const abrirPagina = (fim = 9000) => {
+    const pagina = carregarApp();
+    const tela = { rolagem: 1000, foco: "" };
+    const detalhesDesktop = { hidden: true, append() {} };
+    const capa = {
+      isConnected: true, focus: () => { tela.foco = "capa"; }, closest: (/** @type {string} */ seletor) => (seletor === "#titulos" ? {} : null),
+      getBoundingClientRect: () => ({ top: (detalhesDesktop.hidden ? 1225 : 1984) - tela.rolagem }),
+    };
+    Object.assign(pagina, {
+      alturasAoAbrir: [0, 0], detalhesDesktop, detalhesCelular: { open: false }, detalhesObra: { replaceChildren() {}, querySelector: () => ({ focus() {} }) }, telaCompacta: { matches: false },
+      titulos: { children: [], querySelectorAll: () => [] }, renderizarDetalhes() {}, buscaTitulo: { focus: () => { tela.foco = "busca"; } }, origemDetalhes: null,
+      scrollBy: (/** @type {{top: number, behavior: string}} */ { top, behavior }) => {
+        assert.equal(behavior, "instant");
+        tela.rolagem = Math.min(tela.rolagem + top, detalhesDesktop.hidden ? 9000 : fim);
+      },
+    });
+    return { pagina, tela, capa, altura: () => capa.getBoundingClientRect().top };
+  };
+  await t.test("no meio do catálogo", () => {
+    const { pagina, tela, capa, altura } = abrirPagina();
+    pagina.abrirDetalhes({}, capa);
+    assert.deepEqual([altura(), tela.rolagem], [225, 1759]);
+    pagina.fecharDetalhes();
+    assert.deepEqual([altura(), tela.rolagem, tela.foco], [225, 1000, "capa"]);
+  });
+  await t.test("no fim da página, onde não dá para rolar tudo, fechar ainda volta ao ponto de antes", () => {
+    const { pagina, tela, capa, altura } = abrirPagina(1500);
+    pagina.abrirDetalhes({}, capa);
+    assert.deepEqual([altura(), tela.rolagem], [484, 1500]);
+    pagina.fecharDetalhes();
+    assert.deepEqual([altura(), tela.rolagem], [225, 1000]);
+  });
+  await t.test("quem rolou com os detalhes abertos continua onde está", () => {
+    const { pagina, tela, capa, altura } = abrirPagina(1500);
+    pagina.abrirDetalhes({}, capa);
+    tela.rolagem = 1400;
+    pagina.fecharDetalhes();
+    assert.deepEqual([altura(), tela.rolagem], [584, 641]);
+  });
+  await t.test("capa escondida por um filtro, ou coleção trocada, não mexe na rolagem", () => {
+    const filtrada = abrirPagina();
+    filtrada.pagina.abrirDetalhes({}, filtrada.capa);
+    filtrada.capa.closest = () => ({});
+    filtrada.pagina.fecharDetalhes();
+    assert.deepEqual([filtrada.tela.rolagem, filtrada.tela.foco], [1759, "busca"]);
+    const trocada = abrirPagina();
+    trocada.pagina.abrirDetalhes({}, trocada.capa);
+    trocada.pagina.fecharDetalhes(false);
+    assert.deepEqual([trocada.tela.rolagem, trocada.tela.foco], [1759, ""]);
+  });
 });
 
 test("CA-05: coleções e backups das versões 1 e 2 continuam aceitos", async (t) => {

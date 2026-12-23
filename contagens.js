@@ -531,6 +531,35 @@ function escolherTotal(obra, unidade, total) {
   obra.conferencia = { ...obra.conferencia, [campo]: { marca: "conferido", total, ...(edicao && { edicao }), escolhido: true } };
 }
 
+/**
+ * Decide de novo uma unidade com as contagens já consultadas, depois que o número da coleção mudou. A escolha e a edição
+ * anteriores ficam de fora, porque eram do outro número. Sem conferência, não faz nada.
+ * @param {ObraConferida} obra @param {Unidade} unidade
+ */
+function decidirDeNovo(obra, unidade) {
+  if (!obra.conferencia) return;
+  const { contagens, consultadaEm } = obra.conferencia;
+  const campo = campoDaUnidade(unidade);
+  obra.conferencia = { ...obra.conferencia, [campo]: conferirObra({ ...obra, conferencia: undefined }, contagens, consultadaEm)[campo] };
+}
+
+/**
+ * Faz valer o número que a pessoa acabou de escrever na coleção. Quando as fontes não o confirmam, ele conta como escolha dela.
+ * Um texto sem número exato, como "419+", ou menor que o progresso não serve de total; aí a decisão fica com as fontes.
+ * @param {ObraConferida} obra já com o número novo @param {Unidade} unidade
+ */
+function valerNumeroDigitado(obra, unidade) {
+  decidirDeNovo(obra, unidade);
+  const campo = campoDaUnidade(unidade);
+  const meu = inteiroPositivo(obra[campo]);
+  if (!obra.conferencia || meu === null || meu < lidoNaUnidade(obra, unidade)) return;
+  const { total, marca } = obra.conferencia[campo];
+  if (total === null && marca !== "a revisar") return;
+  escolherTotal(obra, unidade, meu);
+  // Total nulo mantém o número da coleção, que agora é este.
+  obra.conferencia[campo].total = null;
+}
+
 /** @param {Contagens} contagens @returns {number} capítulos que a Kitsu conta além do último numerado */
 function capitulosExtras({ ultimoCapitulo, kitsuCapitulos }) {
   return ultimoCapitulo !== null && kitsuCapitulos !== null && capitulosProximos(kitsuCapitulos, ultimoCapitulo)

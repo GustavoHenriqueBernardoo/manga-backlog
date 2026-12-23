@@ -196,6 +196,58 @@
       </div>
     </form>
   </dialog>
+  <dialog id="dialog-editar" aria-labelledby="titulo-editar">
+    <form id="form-editar" class="form-colecao" novalidate>
+      <h2 id="titulo-editar">Editar mangá</h2>
+      <h3>Leitura</h3>
+      <div class="par-campos">
+        <label>Último lido <input name="valor" type="text" inputmode="decimal" maxlength="16" autocomplete="off"></label>
+        <label>Contar por
+          <select name="unidade">
+            <option value="capitulo">Capítulo</option>
+            <option value="volume">Volume</option>
+          </select>
+        </label>
+      </div>
+      <label>Minha leitura <select name="situacao"></select></label>
+      <div class="par-campos par-datas">
+        <label>Data de início <input name="inicio" type="date" min="1900-01-01" max="9999-12-31"></label>
+        <label>Data de conclusão <input name="conclusao" type="date" min="1900-01-01" max="9999-12-31"></label>
+      </div>
+      <h3>Obra</h3>
+      <label>Título <input name="titulo" autocomplete="off"></label>
+      <label>Gênero <input name="generos"></label>
+      <label>Publicação
+        <select name="publicacao">
+          <option value="">Sem informação</option>
+          <option value="Complete">Concluída</option>
+          <option value="Ongoing">Em andamento</option>
+          <option value="Hiatus">Em hiato</option>
+        </select>
+      </label>
+      <div class="par-campos">
+        <label>Volumes <input name="volumes" autocomplete="off" aria-describedby="totais-em-uso"></label>
+        <label>Capítulos <input name="capitulos" autocomplete="off" aria-describedby="totais-em-uso"></label>
+      </div>
+      <p id="totais-em-uso" class="ajuda-cadastro"></p>
+      <label>Tempo estimado em horas <input name="tempo" autocomplete="off" aria-describedby="ritmo-editar"></label>
+      <p id="ritmo-editar" class="ajuda-cadastro" role="status"></p>
+      <button id="manter-ritmo" type="button" hidden></button>
+      <details id="mais-opcoes">
+        <summary>Mais opções</summary>
+        <p class="ajuda-cadastro">Total para cálculo: preencha só se quiser que as contas usem outro número.</p>
+        <div class="par-campos">
+          <label>Total de volumes <input name="totalVolumes" type="text" inputmode="numeric" autocomplete="off"></label>
+          <label>Total de capítulos <input name="totalCapitulos" type="text" inputmode="numeric" autocomplete="off"></label>
+        </div>
+      </details>
+      <div class="acoes-dialogo">
+        <p id="erro-editar" role="alert"></p>
+        <button id="cancelar-edicao" type="button">Cancelar</button>
+        <button type="submit">Salvar alterações</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="dialog-remover" aria-labelledby="titulo-remover" aria-describedby="aviso-remover">
     <form id="form-remover" class="form-colecao">
       <h2 id="titulo-remover">Remover mangá</h2>
@@ -207,32 +259,5 @@
       </div>
     </form>
   </dialog>
-  <template id="editor-inicio">
-    <form class="editor-inicio">
-      <label>Data de início <input name="inicio" type="date"></label>
-      <button type="submit">Salvar início</button>
-      <p data-inicio-mensagem role="status"></p>
-    </form>
-  </template>
-  <template id="editor-progresso">
-    <form class="editor-progresso" novalidate>
-      <p data-progresso-atual></p>
-      <label>Unidade
-        <select name="unidade">
-          <option value="capitulo">Capítulo</option>
-          <option value="volume">Volume</option>
-        </select>
-      </label>
-      <label>Último lido
-        <input name="valor" type="text" inputmode="decimal" maxlength="16" required>
-      </label>
-      <button type="submit" value="progresso">Salvar progresso</button>
-      <label>Total para cálculo (opcional)
-        <input name="total" type="number" min="1" step="1" inputmode="numeric">
-      </label>
-      <button type="submit" value="total">Salvar total</button>
-      <p data-progresso-mensagem role="status"></p>
-    </form>
-  </template>
 </body>
 </html>

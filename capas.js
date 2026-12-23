@@ -10,6 +10,7 @@ const catalogoCapas = [
     arquivo: "capas/death-note-vol-1.jpg",
     edicao: "Death Note, vol. 1 — edição regular da VIZ",
     isbn: "9781421501680",
+    openLibrary: { edicao: "OL8490509M", capa: 764904 },
     fonte: "https://www.viz.com/manga-books/manga/death-note-volume-1/product/513",
   },
   {
@@ -17,6 +18,7 @@ const catalogoCapas = [
     arquivo: "capas/hunter-x-hunter-vol-1.jpg",
     edicao: "Hunter × Hunter, vol. 1 — edição regular da VIZ",
     isbn: "9781591167532",
+    openLibrary: { edicao: "OL8853031M", capa: 15269125 },
     fonte: "https://www.viz.com/manga-books/manga/hunter-x-hunter-volume-1/product/339/paperback",
   },
   {
@@ -32,6 +34,19 @@ const catalogoCapas = [
 function localizarCapa(titulo) {
   const chave = titulo.trim().normalize("NFC").toLowerCase();
   return catalogoCapas.find((obra) => obra.titulos.some((alias) => alias.toLowerCase() === chave));
+}
+
+/**
+ * As capas que vêm com o app são achadas pelo título. Esta é a mesma edição no Open Library, para a obra que muda de nome.
+ * @param {string} titulo @returns {CandidataDeCapa | undefined} nada se o título não tem capa no app
+ */
+function capaPublicadaDoApp(titulo) {
+  const obra = localizarCapa(titulo);
+  if (!obra?.openLibrary) return;
+  return {
+    titulo: obra.titulos[0], imagem: `https://covers.openlibrary.org/b/id/${obra.openLibrary.capa}-M.jpg?default=false`, volume: 1,
+    editora: "VIZ", isbn: obra.isbn, idioma: "eng", fonte: `https://openlibrary.org/books/${obra.openLibrary.edicao}`, prioridade: 1,
+  };
 }
 
 /** @param {unknown} valor @returns {string} */

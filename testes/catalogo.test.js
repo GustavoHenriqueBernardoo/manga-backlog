@@ -21,7 +21,7 @@ const constantes = ["situacoesLeitura", "rotulosDeLeitura", "gruposDeLeitura"].m
 });
 const funcoes = codigoApp.match(/^(?:async )?function \w+\([\s\S]*?^}/gm) ?? [];
 /** @type {Record<string, any>} */
-const app = createContext({ URL });
+const app = createContext({ URL, performance });
 for (const codigo of [codigoCapas, [...constantes, ...funcoes].join("\n")]) runInContext(codigo, app);
 
 const situacoes = ["Já li", "Prioridade", "Próximos", "Sem classificação", "Lendo"];
@@ -176,7 +176,7 @@ test("Remover mangá fica sozinho no fim dos detalhes, em vermelho", () => {
   const detalhesObra = criarElemento();
   Object.assign(app, {
     document: { createElement: criarElemento }, detalhesObra, catalogoEditavel: true, abertosPelaLeitura: false, obraAberta: { titulo: "Ensaio", situacao: "Já li" },
-    mostrarRestante() {}, ...Object.fromEntries(["miniaturaDaObra", "seloLeitura", "criarEditorLeitura", "criarDadosDaObra", "criarEditorInicio"].map((nome) => [nome, criarElemento])),
+    mostrarRestante() {}, ...Object.fromEntries(["miniaturaDaObra", "seloLeitura", "criarDadosDaObra"].map((nome) => [nome, criarElemento])),
   });
   app.renderizarDetalhes();
   const [acoes, remocao] = detalhesObra.filhos.slice(-2);
@@ -184,6 +184,42 @@ test("Remover mangá fica sozinho no fim dos detalhes, em vermelho", () => {
   assert.deepEqual([textos(acoes), textos(remocao), remocao.className], [["Escolher capa"], ["Remover mangá"], "remocao"]);
   assert.match(valorNoEstilo(".remocao", "border-top") ?? "", /solid/);
   assert.equal(valorNoEstilo('.remocao button, #form-remover [type="submit"]', "color"), "var(--perigo)", "A confirmação também fica em vermelho.");
+});
+
+test("CA-25 e CA-32: nos detalhes, Editar vem depois dos passos, e o que muda de altura, depois dos botões", () => {
+  /** @param {string} [_tag] @returns {any} */
+  const criarElemento = (_tag) => {
+    /** @type {any} */
+    const elemento = { filhos: [], dataset: {}, className: "", textContent: "", atributos: {}, addEventListener() {}, setAttribute: (/** @type {string} */ nome, /** @type {string} */ valor) => { elemento.atributos[nome] = valor; } };
+    elemento.append = (/** @type {any[]} */ ...itens) => { elemento.filhos.push(...itens); };
+    elemento.replaceChildren = (/** @type {any[]} */ ...itens) => { elemento.filhos = itens; };
+    elemento.getAttribute = (/** @type {string} */ nome) => elemento.atributos[nome];
+    elemento.querySelector = (/** @type {string} */ seletor) => {
+      const achar = (/** @type {any} */ item) => item.filhos?.flatMap((/** @type {any} */ filho) => (`.${filho.className}` === seletor ? filho : achar(filho) ?? []))[0];
+      return achar(elemento);
+    };
+    return elemento;
+  };
+  const detalhesObra = criarElemento();
+  const contexto = createContext({ URL, performance: { now: () => 0 } });
+  const doApp = [...constantes, ...["publicacoes", "unidadesProgresso"].map((nome) => new RegExp(`^const ${nome} = [\\s\\S]*?;$`, "m").exec(codigoApp)?.[0])];
+  for (const codigo of [codigoCapas, readFileSync(join(__dirname, "..", "contagens.js"), "utf8"), [...doApp, ...funcoes].join("\n")]) runInContext(codigo, contexto);
+  Object.assign(contexto, {
+    document: { createElement: criarElemento }, detalhesObra, catalogoEditavel: true, abertosPelaLeitura: false, miniaturaDaObra: criarElemento, criarDadosDaObra: () => ({ className: "dados-obra" }),
+    obraAberta: { titulo: "Ensaio", situacao: "Lendo", publicacao: "Complete", capitulos: "10", tempo: "100 h", progresso: { unidade: "capitulo", valor: "3" } },
+  });
+  contexto.renderizarDetalhes();
+  assert.deepEqual(detalhesObra.filhos.slice(0, 5).map((/** @type {any} */ item) => item.className || "cabeçalho"), ["cabeçalho", "acoes-dialogo passos-detalhes", "estado-detalhes", "falta-ler", "dados-obra"]);
+  const textos = (/** @type {any} */ lugar) => lugar.filhos.map((/** @type {any} */ item) => item.textContent);
+  assert.deepEqual(textos(detalhesObra.filhos[1]), ["+1 capítulo", "Terminei", "Editar"]);
+  assert.equal(detalhesObra.filhos[1].filhos[2].atributos["aria-label"], "Editar Ensaio");
+  assert.deepEqual(textos(detalhesObra.querySelector(".restante-leitura")), ["Cap. 3 de 10", "30% lido", ""], "Antes dos botões, só linhas de altura fixa.");
+  const [falta, tempo] = detalhesObra.querySelector(".falta-ler").filhos;
+  assert.deepEqual([falta.textContent, tempo.textContent, tempo.className], ["Faltam 7 capítulos.", "70 h restantes (estimativa)", "tempo-restante"]);
+  assert.match(tempo.filhos.at(-1).textContent, /^São 100 h para 10 capítulos; .* Se algo estiver errado, corrija em Editar\.$/);
+  contexto.obraAberta.situacaoPessoal = "Já li";
+  contexto.renderizarDetalhes();
+  assert.deepEqual([textos(detalhesObra.filhos[1]), detalhesObra.querySelector(".falta-ler").filhos], [["Editar"], []], "Em Lido, resta Editar, e nada falta ler.");
 });
 
 test("cada aba mostra só as situações do seu grupo", () => {
@@ -279,6 +315,13 @@ test("o rodapé das janelas fica preso, sem cobrir o campo em foco", () => {
   const reserva = valorNoEstilo("dialog:has(> .form-colecao)", "scroll-padding-bottom") ?? "";
   assert.match(reserva, /^[\d.]+rem$/);
   assert.ok(Number.parseFloat(reserva) >= 18, reserva);
+});
+
+test("em Editar, a data tem largura para mostrar o ano, e com pouca altura o motivo de um erro não fica longe do campo", () => {
+  assert.match(pagina, /<div class="par-campos par-datas">\s*<label>Data de início <input name="inicio" type="date"[^>]*><\/label>\s*<label>Data de conclusão <input name="conclusao" type="date"/);
+  assert.match(valorNoEstilo(".par-campos", "grid-template-columns") ?? "", /^repeat\(auto-fill, minmax\(min\(100%, max\(var\(--largura\), 34%\)\), 1fr\)\)$/, "No máximo duas colunas, e uma só quando não couberem.");
+  assert.ok(Number.parseFloat(valorNoEstilo(".par-datas", "--largura") ?? "") >= 10);
+  assert.equal(valorNoEstilo("#erro-editar:not(:empty)", "position", "max-height: 30rem"), "fixed");
 });
 
 test("na Lista, o progresso tem coluna própria mesmo sem o selo da situação", () => {

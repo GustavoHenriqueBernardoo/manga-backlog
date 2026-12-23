@@ -13,7 +13,7 @@ A coleção e o progresso ficam no navegador, não no GitHub. A versão online c
 1. Baixe ou clone este repositório. O app roda localmente com o Node.js; não precisa instalar pacotes adicionais.
 2. No Windows, abra [Abrir Manga Backlog.cmd](<./Abrir Manga Backlog.cmd>). Se preferir usar o terminal, execute `node servidor.js` na pasta do projeto e abra [127.0.0.1:43295](http://127.0.0.1:43295/).
 
-O app oferece busca e filtros, modos Lista e Capas, acompanhamento de progresso e exportação e restauração de backups. Use o mesmo perfil e endereço para reencontrar a coleção. O repositório não inclui coleções, planilhas nem backups pessoais.
+O app oferece busca e filtros, modos Lista e Capas, acompanhamento de progresso e exportação e restauração de backups. Em cada obra, **Editar** corrige a leitura, as datas e os dados cadastrados. Use o mesmo perfil e endereço para reencontrar a coleção. O repositório não inclui coleções, planilhas nem backups pessoais.
 
 Cadastro manual, importação e acompanhamento funcionam localmente. Estas consultas são opcionais e precisam de internet:
 

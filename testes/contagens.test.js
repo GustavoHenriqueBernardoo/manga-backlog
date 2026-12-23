@@ -1085,6 +1085,27 @@ function simularConferidor({ mangas, autorizada = false, cheio = false, aoPedir 
   };
 }
 
+test("CA-28: a obra que mudou de título é conferida de novo, mesmo recusada antes", async () => {
+  const mangas = [obra(undefined, { id: "a", titulo: "Errado" })];
+  const { conferidor, terminar, trocarColecao, salvas, enviados, pagina } = simularConferidor({
+    mangas, autorizada: true, kitsu: { Errado: { status: 400 }, Certo: { canonicalTitle: "Certo", volumeCount: 4 } },
+  });
+  assert.equal(conferidor.ligada(), true);
+  conferidor.continuar();
+  await terminar();
+  assert.equal(salvas()[0].conferencia, undefined);
+  const pedidosAntes = enviados("kitsu.app").length;
+  conferidor.continuar();
+  await terminar();
+  assert.equal(enviados("kitsu.app").length, pedidosAntes, "Recusada, ela não é repetida sozinha.");
+  trocarColecao([{ ...salvas()[0], titulo: "Certo" }]);
+  conferidor.refazer("a");
+  await terminar();
+  assert.equal(salvas()[0].conferencia?.contagens.kitsuVolumes, 4);
+  pagina("#desligar-contagens").acionar();
+  assert.equal(conferidor.ligada(), false);
+});
+
 /** @param {number} quantidade @returns {Dados[]} obras com o título igual ao identificador */
 const obrasDeEnsaio = (quantidade) => Array.from({ length: quantidade }, (_, i) => obra(undefined, { id: `Obra ${i + 1}`, titulo: `Obra ${i + 1}` }));
 
